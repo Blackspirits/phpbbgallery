@@ -1,0 +1,34 @@
+# Claude Code audit
+
+On an open, same-repository audit PR from the owner, add a comment starting
+with `@claude audit` or run **Claude Code audit** with the PR number. The PR
+must add only a `review-<version>.md` checklist with one `- **F-001**` style
+entry per finding. The owner is the only permitted initiator.
+
+The workflow checks out the PR **base** and uses the harness from the workflow
+commit. It takes only the checklist text from the PR. It prepares the phpBB
+3.3.19 dependencies before using the Claude credential. Claude calls one
+argument-free MCP tool, `gallery.run_tests`. Its child processes get a clean
+environment. The test image has a read-only root, no mounts from the runner,
+no external network, no credentials and temporary storage. Each group uses
+a fresh SQLite database and synthetic files. The PHP server only listens on
+loopback inside the container.
+
+The harness records behavior independently of the verdict. The functional
+activation check can, for example, reproduce a failing assertion even when
+the modules activate. Workflow success means evidence and verdicts were
+validated and published. See the run summary for observations. For the
+3.4.3 checklist, 42 tests are mandatory and two items use code inspection.
+The checks cover the specific scenarios, not every platform or browser.
+
+For a new checklist, the same suite runs. Claude cites an observation by name
+or marks a report as code-only. To require a specific coverage plan, add a
+`gallery-<version>.json` profile keyed by the exact Git blob of the checklist.
+Use `git hash-object review-<version>.md` to get its identifier. Map every ID
+to a test name or `null` for inspection. Add new form scenarios in `suite/web.py`
+and register them in `suite/run.py`. Service probes live in `suite/services.php`.
+An incomplete profile, missing measurement or changed PR prevents publication.
+Only the separate publication job has permission to write a comment.
+
+Run the lightweight validation checks from this directory with
+`python3 -B -m unittest test_review.py`.
