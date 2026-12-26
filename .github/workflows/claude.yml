@@ -38,9 +38,9 @@ jobs:
     outputs:
       sha: ${{ steps.source.outputs.sha }}
       ids: ${{ steps.list.outputs.ids }}
-      result: ${{ steps.claude.outputs.structured_output }}
+      result: ${{ steps.response.outputs.result }}
     steps:
-      - name: Check Claude authentication
+      - name: Check for the Claude credential
         env:
           CONFIGURED: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
         run: |
@@ -102,10 +102,69 @@ jobs:
             Devolve um resultado por ID em português de Portugal. Em cada motivo
             cita o ficheiro e linhas, explica o veredicto em até 500 caracteres e
             indica o ID relacionado se for duplicado ou a prova em falta se inconclusivo.
+            Responde apenas em JSON, sem formatação Markdown, com esta estrutura
+            {"casos":[{"id":"F-001","veredicto":"confirmado","motivo":"..."}]}.
+            Usa como veredicto confirmado, parcial, intencional, artefacto de teste,
+            duplicado ou inconclusivo. Inclui todos os IDs uma só vez.
           claude_args: >-
             --tools "Read,Glob,Grep" --allowedTools "Read,Glob,Grep"
             --permission-mode default --max-turns 160
-            --json-schema '{"type":"object","properties":{"casos":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"veredicto":{"type":"string","enum":["confirmado","parcial","intencional","artefacto de teste","duplicado","inconclusivo"]},"motivo":{"type":"string"}},"required":["id","veredicto","motivo"],"additionalProperties":false}}},"required":["casos"],"additionalProperties":false}'
+
+      # The SDK can report subtype=success together with is_error=true.
+      # Only forward validated verdicts. Never print the transcript or raw API errors.
+      - name: Check the Claude response
+        id: response
+        if: ${{ !cancelled() && steps.claude.outcome != 'skipped' }}
+        env:
+          TRANSCRIPT: ${{ steps.claude.outputs.execution_file }}
+          IDS: ${{ steps.list.outputs.ids }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          def fail(message):
+              print('::error::' + message)
+              raise SystemExit(1)
+
+          transcript = os.environ['TRANSCRIPT'] or os.path.join(os.environ['RUNNER_TEMP'], 'claude-execution-output.json')
+          if not pathlib.Path(transcript).is_file():
+              fail('The Claude action produced no execution file')
+          messages = json.loads(pathlib.Path(transcript).read_text())
+          reply = next((m for m in reversed(messages) if m.get('type') == 'result'), {})
+          text = str(reply.get('result', '')).strip()
+          if reply.get('subtype') != 'success' or reply.get('is_error'):
+              status = reply.get('api_error_status')
+              code = f'HTTP {status}' if isinstance(status, int) else 'no HTTP status'
+              cause = 'No completed review'
+              if status == 429 or re.search(r'(usage|session|weekly|rate) limit', text, re.I):
+                  cause = 'Claude usage limit'
+                  reset = re.search(r'resets? (\d{1,2}(?::\d\d)?(?:am|pm)? \(UTC\))', text, re.I)
+                  if reset:
+                      cause += ' until ' + reset[1]
+              elif status == 401 or re.search(r'unauthorized|invalid (?:api key|token)|log in|authentication', text, re.I):
+                  cause = 'Claude authentication failed'
+              elif status == 403:
+                  cause = 'Claude access denied'
+              elif re.search(r'credit balance|billing', text, re.I):
+                  cause = 'Claude billing restriction'
+              elif re.search(r'invalid character in header|invalid header', text, re.I):
+                  cause = 'Invalid HTTP header format'
+              fail(f'{cause} ({code})')
+
+          try:
+              payload = json.loads(re.sub(r'^```(?:json)?\s*|\s*```$', '', text))
+              rows = payload['casos']
+              allowed = {'confirmado','parcial','intencional','artefacto de teste','duplicado','inconclusivo'}
+              if not isinstance(rows, list) or sorted(r['id'] for r in rows) != sorted(os.environ['IDS'].split()):
+                  fail('Missing or duplicate review IDs')
+              if any(r['veredicto'] not in allowed or not isinstance(r['motivo'], str) or
+                     not r['motivo'].strip() or len(r['motivo']) > 1200 for r in rows):
+                  fail('Invalid verdict or explanation')
+          except (ValueError, KeyError, TypeError):
+              fail('Claude did not return valid review JSON')
+          result = [{k: row[k] for k in ('id', 'veredicto', 'motivo')} for row in rows]
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print('result=' + json.dumps({'casos': result}, ensure_ascii=False), file=out)
+          PY
 
   publish:
     needs: review
