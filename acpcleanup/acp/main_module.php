@@ -224,7 +224,7 @@ class main_module
 				$message_string .= (($message_string) ? '<br />' : '') . $user->lang[$lang_key];
 			}
 
-			$failed = array_intersect($message, array('CLEAN_ENTRIES_FAILED', 'CLEAN_SOURCE_UNAVAILABLE', 'CLEAN_NO_ACTION', 'CLEAN_PRUNE_NO_PATTERN'));
+			$failed = array_intersect($message, array('CLEAN_ENTRIES_FAILED', 'CLEAN_SOURCE_UNAVAILABLE', 'CLEAN_SOURCE_CHANGED', 'CLEAN_NO_ACTION', 'CLEAN_PRUNE_NO_PATTERN'));
 			trigger_error($message_string . adm_back_link($this->u_action), $failed ? E_USER_WARNING : E_USER_NOTICE);
 		}
 		else if ($delete || $prune || ($request->is_set_post('cancel')))
@@ -298,9 +298,11 @@ class main_module
 			trigger_error($user->lang['CLEAN_SOURCE_UNAVAILABLE'] . adm_back_link($this->u_action), E_USER_WARNING);
 		}
 		$changed_sources = array();
+		// Incomplete uploads are still being edited and cannot be cleaned here.
 		$sql_array = array(
 			'SELECT'		=> 'i.image_id, i.image_name, i.image_filemissing, i.image_filename, i.image_username, u.user_id',
 			'FROM'			=> array($table_prefix . 'gallery_images' => 'i'),
+			'WHERE'			=> 'i.image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN,
 
 			'LEFT_JOIN'		=> array(
 				array(
@@ -343,7 +345,8 @@ class main_module
 		{
 			$sql = 'UPDATE ' . $table_prefix . 'gallery_images
 				SET image_filemissing = ' . (int) $missing . '
-				WHERE ' . $db->sql_in_set('image_id', $image_ids);
+				WHERE ' . $db->sql_in_set('image_id', $image_ids) . '
+					AND image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN;
 			$db->sql_query($sql);
 		}
 

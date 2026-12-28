@@ -26,7 +26,7 @@ if (empty($lang) || !is_array($lang))
 $lang = array_merge($lang, [
 	'ACP_GALLERY_CLEANUP'				=> 'Cleanup gallery',
 
-	'ACP_GALLERY_CLEANUP_EXPLAIN'	=> 'Here you can delete some remains.',
+	'ACP_GALLERY_CLEANUP_EXPLAIN'	=> 'Here you can delete some remains. Cleanup skips incomplete uploads unless you delete their entire personal gallery.',
 
 	'CLEAN_AUTHORS_DONE'			=> 'Images without valid author deleted.',
 	'CLEAN_CHANGED'					=> 'Author changed to “%s”.',
@@ -36,11 +36,12 @@ $lang = array_merge($lang, [
 	'CLEAN_ENTRIES_FAILED'			=> 'Some files could not be processed. Their originals were kept. Check the source and import directories before trying again.',
 	'CLEAN_GALLERY'					=> 'Clean gallery',
 	'CLEAN_GALLERY_ABORT'			=> 'Cleanup abort!',
-	'CLEAN_NO_ACTION'				=> 'No action completed. Something went wrong!',
+	'CLEAN_NO_ACTION'				=> 'No eligible items were found. Check the selection and scan again.',
 	'CLEAN_PERSONALS_DONE'			=> 'Personal albums without valid owner deleted.',
 	'CLEAN_PERSONALS_BAD_DONE'		=> 'Personal albums from selected users deleted.',
 	'CLEAN_PRUNE_DONE'				=> 'Successfully pruned images.',
 	'CLEAN_PRUNE_NO_PATTERN'		=> 'No search pattern.',
+	'CLEAN_SOURCE_CHANGED'			=> 'A source changed or disappeared during the move. Check both directories for the files and any copies named recovered-*. If an import file still has the same name as a source, rename the import file before retrying.',
 	'CLEAN_SOURCE_UNAVAILABLE'		=> 'The gallery source directory is unavailable. Check that it exists and is readable before trying again.',
 	'CLEAN_SOURCES_DONE'			=> 'Images without file deleted.',
 

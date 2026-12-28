@@ -27,7 +27,7 @@ if (empty($lang) || !is_array($lang))
 $lang = array_merge($lang, [
 	'ACP_GALLERY_CLEANUP'			=> 'Galerie bereinigen',
 
-	'ACP_GALLERY_CLEANUP_EXPLAIN'	=> 'Hier kannst Du einige Reste löschen.',
+	'ACP_GALLERY_CLEANUP_EXPLAIN'	=> 'Hier kannst Du einige Reste löschen. Unvollständige Uploads werden nur beim Löschen der gesamten persönlichen Galerie entfernt.',
 
 	'CLEAN_AUTHORS_DONE'			=> 'Bilder ohne gültigen Autor gelöscht.',
 	'CLEAN_CHANGED'					=> 'Autor in „%s“ geändert.',
@@ -37,11 +37,12 @@ $lang = array_merge($lang, [
 	'CLEAN_ENTRIES_FAILED'			=> 'Einige Dateien konnten nicht verarbeitet werden. Ihre Originale wurden beibehalten. Bitte prüfe vor dem nächsten Versuch das Quell- und das Importverzeichnis.',
 	'CLEAN_GALLERY'					=> 'Säubere Galerie',
 	'CLEAN_GALLERY_ABORT'			=> 'Bereinigung abbrechen!',
-	'CLEAN_NO_ACTION'				=> 'Keine Aktion abgeschlossen. Etwas ist schiefgelaufen!',
+	'CLEAN_NO_ACTION'				=> 'Keine passenden Einträge gefunden. Prüfe die Auswahl und wiederhole die Suche.',
 	'CLEAN_PERSONALS_DONE'			=> 'Persönliche Alben ohne gültige Eigentümer gelöscht.',
 	'CLEAN_PERSONALS_BAD_DONE'		=> 'Persönliche Alben von ausgewählten Benutzer gelöscht.',
 	'CLEAN_PRUNE_DONE'				=> 'Bilder erfolgreich bereinigt.',
 	'CLEAN_PRUNE_NO_PATTERN'		=> 'Kein Suchmuster.',
+	'CLEAN_SOURCE_CHANGED'			=> 'Eine Quelldatei wurde beim Verschieben geändert oder entfernt. Prüfe beide Verzeichnisse auf die Dateien und Kopien mit dem Namen recovered-*. Hat eine Importdatei noch denselben Namen wie eine Quelldatei, benenne die Importdatei vor dem nächsten Versuch um.',
 	'CLEAN_SOURCE_UNAVAILABLE'		=> 'Das Quellverzeichnis der Galerie ist nicht verfügbar. Bitte prüfe vor dem nächsten Versuch, ob es vorhanden und lesbar ist.',
 	'CLEAN_SOURCES_DONE'			=> 'Bilder ohne Datei gelöscht.',
 

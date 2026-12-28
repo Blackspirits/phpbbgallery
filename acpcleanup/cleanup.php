@@ -158,11 +158,36 @@ class cleanup
 		return $current['dev'] === $stat['dev'];
 	}
 
+	private function matches_source($stat, $source)
+	{
+		$current = @lstat($source);
+		return $this->matches_file($stat, $current) && $current['size'] === $stat['size'] && $current['mtime'] === $stat['mtime'];
+	}
+
+	/**
+	 * Keep a potentially unique copy without blocking a retry under its old name.
+	 * A hard link reserves the new name without overwriting another file. Leave
+	 * the import in place if the filesystem cannot make or verify that link.
+	 */
+	private function keep_recovery_copy($destination, $copy, $complete)
+	{
+		$suffix = $complete ? strrchr(rtrim($destination), '.') : '.part';
+		$recovery = dirname($destination) . '/recovered-' . bin2hex(random_bytes(16)) . $suffix;
+		if (function_exists('link') && @link($destination, $recovery))
+		{
+			clearstatcache();
+			if ($this->matches_file($copy, @lstat($recovery)) && $this->matches_file($copy, @lstat($destination)))
+			{
+				@unlink($destination);
+			}
+		}
+	}
+
 	/**
 	 * Reserve the import name exclusively and verify the entire copy before
 	 * removing a source. Existing files and failed copies are never consumed.
 	 */
-	private function move_to_import($source, $destination)
+	private function move_to_import($source, $destination, &$source_changed = false)
 	{
 		$input = @fopen($source, 'rb');
 		if (!$input)
@@ -187,26 +212,44 @@ class cleanup
 		{
 			return false;
 		}
-		// If the original disappeared, the new file may be the only copy left.
-		$original = @lstat($source);
-		if (!$this->matches_file($stat, $original))
+		$complete = $closed && $stat && $bytes === $stat['size'] && $current['size'] === $bytes;
+		$changed = !$this->matches_source($stat, $source);
+		if ($complete && !$changed)
+		{
+			// A rewrite within the same second can have the same size and mtime.
+			$digest = @hash_file('sha256', $destination);
+			$changed = !$digest || $digest !== @hash_file('sha256', $source);
+			clearstatcache();
+			if (!$changed && $this->matches_file($copy, @lstat($destination)) && $this->matches_source($stat, $source) && @unlink($source))
+			{
+				return true;
+			}
+		}
+
+		// Even a failed unlink may mean that the source has disappeared.
+		clearstatcache();
+		if (!$this->matches_file($copy, @lstat($destination)))
 		{
 			return false;
 		}
-		if (!$closed || $bytes !== $stat['size'] || $current['size'] !== $bytes ||
-			$original['size'] !== $bytes || $original['mtime'] !== $stat['mtime'] || !@unlink($source))
+		if ($changed || !$this->matches_source($stat, $source))
+		{
+			$source_changed = true;
+			$this->keep_recovery_copy($destination, $copy, $complete);
+		}
+		else
 		{
 			// Undo only our exclusive copy so the same move can be retried.
 			@unlink($destination);
-			return false;
 		}
-		return true;
+		return false;
 	}
 
 	public function delete_files($filenames, $move_to_import = false)
 	{
 		$files = $this->unregistered_files();
 		$deleted = 0;
+		$source_changed = false;
 		foreach ($filenames as $name)
 		{
 			if (!isset($files[$name]))
@@ -215,7 +258,7 @@ class cleanup
 			}
 			$file = $files[$name]['file'];
 			$source = $this->url->path('upload') . $file;
-			$removed = $move_to_import ? $this->move_to_import($source, $this->url->path('import') . $file) : @unlink($source);
+			$removed = $move_to_import ? $this->move_to_import($source, $this->url->path('import') . $file, $source_changed) : @unlink($source);
 			if ($removed)
 			{
 				$this->tool->delete_cache($file);
@@ -228,7 +271,7 @@ class cleanup
 		}
 		if ($deleted !== count($filenames))
 		{
-			return 'CLEAN_ENTRIES_FAILED';
+			return $source_changed ? 'CLEAN_SOURCE_CHANGED' : 'CLEAN_ENTRIES_FAILED';
 		}
 		return $move_to_import ? 'CLEAN_ENTRIES_MOVED' : 'CLEAN_ENTRIES_DONE';
 	}
@@ -301,6 +344,7 @@ class cleanup
 		if ($image_ids)
 		{
 			$where = $this->db->sql_in_set('image_id', $image_ids) . '
+				AND image_status <> ' . (int) block::STATUS_ORPHAN . '
 				AND image_user_id NOT IN (SELECT user_id FROM ' . USERS_TABLE . ')';
 			$sql = 'SELECT image_album_id, image_status
 				FROM ' . $this->images_table . '
@@ -462,8 +506,8 @@ class cleanup
 				return 'CLEAN_PRUNE_NO_PATTERN';
 			}
 		}
-		$this->delete_matching_images(implode(' AND ', $where));
-		return 'CLEAN_PRUNE_DONE';
+		$count = $this->delete_matching_images(implode(' AND ', $where));
+		return $count ? 'CLEAN_PRUNE_DONE' : 'CLEAN_NO_ACTION';
 	}
 
 	public function lang_prune_pattern($pattern)

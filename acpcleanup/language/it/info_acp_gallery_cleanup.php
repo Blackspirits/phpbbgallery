@@ -27,7 +27,7 @@ if (empty($lang) || !is_array($lang))
 $lang = array_merge($lang, [
 	'ACP_GALLERY_CLEANUP'				=> 'Pulisci galleria',
 
-	'ACP_GALLERY_CLEANUP_EXPLAIN'	=> 'Puoi cancellare alcuni rimasugli, da qui.',
+	'ACP_GALLERY_CLEANUP_EXPLAIN'	=> 'Puoi cancellare alcuni rimasugli, da qui. I caricamenti incompleti vengono ignorati, salvo in caso di eliminazione dell’intera galleria personale.',
 
 	'CLEAN_AUTHORS_DONE'			=> 'Immagini senza un autore valido cancellate.',
 	'CLEAN_CHANGED'					=> 'Autore modificato in «%s».',
@@ -37,11 +37,12 @@ $lang = array_merge($lang, [
 	'CLEAN_ENTRIES_FAILED'			=> 'Non è stato possibile elaborare alcuni file. I relativi originali sono stati conservati. Controlla le cartelle di origine e di importazione prima di riprovare.',
 	'CLEAN_GALLERY'					=> 'Pulisci galleria',
 	'CLEAN_GALLERY_ABORT'			=> 'Ferma pulizia!',
-	'CLEAN_NO_ACTION'				=> 'Nessuna azione completata. Qualcosa e\' andato storto!',
+	'CLEAN_NO_ACTION'				=> 'Nessun elemento idoneo trovato. Controlla la selezione e ripeti la ricerca.',
 	'CLEAN_PERSONALS_DONE'			=> 'Album personali senza valido proprietario cancellati.',
 	'CLEAN_PERSONALS_BAD_DONE'		=> 'Album personali degli utenti selezionati cancellati.',
 	'CLEAN_PRUNE_DONE'				=> 'Immagini cancellate automaticamente con successo.',
 	'CLEAN_PRUNE_NO_PATTERN'		=> 'Nessun modello di ricerca.',
+	'CLEAN_SOURCE_CHANGED'			=> 'Un file di origine è stato modificato o è scomparso durante lo spostamento. Cerca i file e le eventuali copie con nome recovered-* in entrambe le cartelle. Se un file da importare ha ancora lo stesso nome di un file di origine, rinomina il file da importare prima di riprovare.',
 	'CLEAN_SOURCE_UNAVAILABLE'		=> 'La cartella di origine della galleria non è disponibile. Verifica che esista e sia leggibile prima di riprovare.',
 	'CLEAN_SOURCES_DONE'			=> 'Immagini senza file cancellate.',
 

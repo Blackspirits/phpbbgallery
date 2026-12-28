@@ -27,7 +27,7 @@ if (empty($lang) || !is_array($lang))
 $lang = array_merge($lang, [
 	'ACP_GALLERY_CLEANUP'				=> 'Nettoyage de la galerie',
 
-	'ACP_GALLERY_CLEANUP_EXPLAIN'	=> 'Ici vous pouvez nettoyer la Galerie.',
+	'ACP_GALLERY_CLEANUP_EXPLAIN'	=> 'Ici vous pouvez nettoyer la Galerie. Les envois inachevés sont ignorés, sauf lors de la suppression de toute la galerie personnelle.',
 
 	'CLEAN_AUTHORS_DONE'			=> 'Images sans auteur valide effacées.',
 	'CLEAN_CHANGED'					=> 'Auteur changé en « %s ».',
@@ -37,11 +37,12 @@ $lang = array_merge($lang, [
 	'CLEAN_ENTRIES_FAILED'			=> 'Certains fichiers n’ont pas pu être traités. Leurs originaux ont été conservés. Vérifiez les dossiers source et d’importation avant de réessayer.',
 	'CLEAN_GALLERY'					=> 'Nettoyer la Galerie',
 	'CLEAN_GALLERY_ABORT'			=> 'Nettoyage interrompu!',
-	'CLEAN_NO_ACTION'				=> 'Aucune action terminée. Quelque chose a échoué!',
+	'CLEAN_NO_ACTION'				=> 'Aucun élément correspondant n’a été trouvé. Vérifiez la sélection et relancez la recherche.',
 	'CLEAN_PERSONALS_DONE'			=> 'Albums personnels sans propriétaire valide supprimés.',
 	'CLEAN_PERSONALS_BAD_DONE'		=> 'Albums personnels des utilisateurs sélectionnés effacés.',
 	'CLEAN_PRUNE_DONE'				=> 'Images délestées avec succès.',
 	'CLEAN_PRUNE_NO_PATTERN'		=> 'Aucun critère de recherche.',
+	'CLEAN_SOURCE_CHANGED'			=> 'Un fichier source a changé ou disparu pendant le déplacement. Vérifiez les deux dossiers pour retrouver les fichiers et les copies nommées recovered-*. Si un fichier à importer porte encore le même nom qu’une source, renommez le fichier à importer avant de réessayer.',
 	'CLEAN_SOURCE_UNAVAILABLE'		=> 'Le dossier source de la galerie est indisponible. Vérifiez qu’il existe et qu’il est accessible en lecture avant de réessayer.',
 	'CLEAN_SOURCES_DONE'			=> 'Images sans fichier supprimées.',
 

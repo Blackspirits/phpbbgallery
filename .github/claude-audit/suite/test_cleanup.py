@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from lab import fresh, image, install
+from lab import denied_access, fresh, image, install
 from web import choices, confirm, import_form, queue
 
 
@@ -17,6 +17,8 @@ class CleanupTest(unittest.TestCase):
 
     def setUp(self):
         self.f = self.enterContext(fresh(self.template, debug=True))
+        with (self.f.board.parent / 'debug.php').open('a') as debug:
+            debug.write("\nif (is_file(__DIR__ . '/race.php')) require __DIR__ . '/race.php';")
         self.album = self.f.album()
         self.f.role(self.album)
         self.f.login(acp=True)
@@ -31,6 +33,65 @@ class CleanupTest(unittest.TestCase):
         self.assertTrue(doc.xpath('//input[@name="confirm"]'))
         return doc
 
+    def test_move_preserves_changed_sources_and_frees_the_import_name(self):
+        f = self.f
+        names = ['replaced.jpg', 'changed.jpg', 'vanished.jpg', 'same.jpg', 'partial.jpg', 'nolink.jpg']
+        for name in names:
+            image(f.source / name)
+        original = (f.source / names[0]).read_bytes()
+        image(f.board / 'replacement.jpg', 'blue')
+        replacement = (f.board / 'replacement.jpg').read_bytes()
+        doc = self.request_delete(self.form('entry'), **{'entry[]': names, 'move_to_import': 1})
+        # Change the source immediately after the real copy, on this request only.
+        helper = f.board.parent / 'race.php'
+        helper.write_text(r"""<?php namespace phpbbgallery\acpcleanup;
+            function stream_copy_to_stream($input, $output) {
+                $path = stream_get_meta_data($input)['uri'];
+                $bytes = \stream_copy_to_stream($input, $output, basename($path) === 'partial.jpg' ? 1 : -1);
+                if (basename($path) === 'changed.jpg') {
+                    file_put_contents($path, 'changed');
+                } elseif (basename($path) === 'same.jpg') {
+                    $mtime = filemtime($path);
+                    file_put_contents($path, str_repeat('x', $bytes));
+                    touch($path, $mtime);
+                } else {
+                    unlink($path);
+                    if (!in_array(basename($path), ['vanished.jpg', 'partial.jpg'])) {
+                        copy(__DIR__ . '/forum/replacement.jpg', $path);
+                    }
+                }
+                return $bytes;
+            }
+            function link($source, $destination) {
+                return basename($source) !== 'nolink.jpg' && \link($source, $destination);
+            }
+        """)
+        try:
+            result = confirm(f, doc)
+        finally:
+            helper.unlink()
+        self.assertEqual(f.status, 200)
+        self.assertTrue(result.xpath('//*[contains(@class,"errorbox")]'))
+        self.assertEqual((f.source / 'replaced.jpg').read_bytes(), replacement)
+        self.assertEqual((f.source / 'changed.jpg').read_bytes(), b'changed')
+        self.assertFalse((f.source / 'vanished.jpg').exists())
+        self.assertEqual((f.source / 'same.jpg').read_bytes(), b'x' * len(original))
+        self.assertFalse((f.source / 'partial.jpg').exists())
+        self.assertEqual((f.source / 'nolink.jpg').read_bytes(), replacement)
+        self.assertEqual((f.inbox / 'nolink.jpg').read_bytes(), original)
+        self.assertFalse(any((f.inbox / name).exists() for name in names[:-1]))
+        partial, = f.inbox.glob('recovered-*.part')
+        self.assertEqual(partial.read_bytes(), original[:1])
+        recovered = list(f.inbox.glob('recovered-*.jpg'))
+        self.assertEqual([path.read_bytes() for path in recovered], [original] * 4)
+        self.assertIn('recovered-', result.text_content())
+        self.assertIn('rename the import file', result.text_content())
+        doc = self.request_delete(self.form('entry'), **{'entry[]': ['replaced.jpg'], 'move_to_import': 1})
+        self.assertFalse(confirm(f, doc).xpath('//*[contains(@class,"errorbox")]'))
+        self.assertFalse((f.source / 'replaced.jpg').exists())
+        self.assertEqual((f.inbox / 'replaced.jpg').read_bytes(), replacement)
+        self.assertEqual([path.read_bytes() for path in recovered], [original] * 4)
+
     def test_failed_source_removal_undoes_only_our_copy_and_allows_retry(self):
         f = self.f
         source = f.source / 'retry.jpg'
@@ -42,12 +103,8 @@ class CleanupTest(unittest.TestCase):
             doc = self.request_delete(self.form('entry'), **{'entry[]': [source.name], 'move_to_import': 1})
             return confirm(f, doc)
 
-        mode = f.source.stat().st_mode
-        try:
-            f.source.chmod(0o555)
+        with denied_access(f.source):
             self.assertTrue(move().xpath('//*[contains(@class,"errorbox")]'))
-        finally:
-            f.source.chmod(mode)
         self.assertEqual(source.read_bytes(), data)
         self.assertFalse(destination.exists())
         self.assertFalse(move().xpath('//*[contains(@class,"errorbox")]'))
@@ -128,7 +185,7 @@ class CleanupTest(unittest.TestCase):
 
     def test_move_rechecks_files_and_never_replaces_destination(self):
         f = self.f
-        names = ['férias & sol.jpg', 'taken.jpg', 'directory.jpg', 'registered.jpg', 'unreadable.jpg']
+        names = ['férias & sol.jpg', 'taken.jpg', 'directory.jpg', 'registered.jpg']
         for name in names:
             image(f.source / name)
         form = self.form('entry')
@@ -139,16 +196,26 @@ class CleanupTest(unittest.TestCase):
         existing = (f.inbox / 'taken.jpg').read_bytes()
         (f.inbox / 'directory.jpg').mkdir()
         f.photo(self.album, 'registered')
-        (f.source / 'unreadable.jpg').chmod(0)
         result = confirm(f, doc)
         self.assertEqual(f.status, 200)
         self.assertTrue(result.xpath('//*[contains(@class,"errorbox")]'))
         self.assertEqual((f.inbox / names[0]).read_bytes(), original)
         self.assertFalse((f.source / names[0]).exists())
         self.assertEqual((f.inbox / 'taken.jpg').read_bytes(), existing)
-        self.assertFalse((f.inbox / 'unreadable.jpg').exists())
         for name in names[1:]:
             self.assertTrue((f.source / name).is_file())
+
+    def test_unreadable_source_stays_in_place(self):
+        f = self.f
+        path = f.source / 'unreadable.jpg'
+        image(path)
+        doc = self.request_delete(self.form('entry'), **{'entry[]': [path.name], 'move_to_import': 1})
+        with denied_access(path, read=True):
+            result = confirm(f, doc)
+        self.assertEqual(f.status, 200)
+        self.assertTrue(result.xpath('//*[contains(@class,"errorbox")]'))
+        self.assertTrue(path.is_file())
+        self.assertFalse((f.inbox / path.name).exists())
 
     def test_unavailable_import_does_not_turn_move_into_delete(self):
         f = self.f
@@ -176,6 +243,45 @@ class CleanupTest(unittest.TestCase):
         self.assertEqual(choices(self.form('source'), 'source'), [])
         self.assertEqual(f.sql('SELECT image_id,image_filemissing FROM g_gallery_images').fetchall(),
                          [(restored, 0)])
+
+    def test_scans_offer_only_completed_uploads(self):
+        f = self.f
+        visible, missing = f.photo(self.album, 'Previous', 999, 'Former')
+        pending, path = f.photo(self.album, 'In progress', 999, 'Former', status=3)
+        missing.unlink()
+        path.unlink()
+        form = self.form('source')
+        self.assertEqual(f.status, 200)
+        self.assertEqual(choices(form, 'source'), [str(visible)])
+        self.assertEqual(choices(form, 'author'), [str(visible)])
+        self.assertEqual(f.value('SELECT image_filemissing FROM g_gallery_images WHERE image_id=?', pending), 0)
+        f.sql('UPDATE g_gallery_images SET image_status=1 WHERE image_id=?', pending)
+        form = self.form('source')
+        for key in ('source', 'author'):
+            self.assertCountEqual(choices(form, key), [str(visible), str(pending)])
+
+    def test_stale_cleanup_actions_leave_incomplete_uploads_alone(self):
+        f = self.f
+
+        def no_action(result):
+            self.assertEqual(f.status, 200)
+            self.assertTrue(result.xpath('//*[contains(@class,"errorbox")]'))
+            self.assertIn('No eligible items', result.text_content())
+
+        pending, path = f.photo(self.album, 'In progress', 999, 'Former')
+        path.unlink()
+        form = self.form('source')
+        f.sql('UPDATE g_gallery_images SET image_status=3 WHERE image_id=?', pending)
+        for key in ('source', 'author'):
+            doc = self.request_delete(self.form(), **{key + '[]': [pending]})
+            no_action(confirm(f, doc))
+        no_action(f.submit(form, **{'author[]': [pending], 'new_author': 'admin', 'submit': 'Submit'}))
+        image(path)
+        doc = f.submit(self.form(), **{'prune_album_ids[]': [self.album], 'prune': 'Prune'})
+        no_action(confirm(f, doc))
+        self.assertTrue(path.is_file())
+        self.assertEqual(f.sql('SELECT image_id,image_user_id,image_status FROM g_gallery_images').fetchall(),
+                         [(pending, 999, 3)])
 
     def test_offline_source_does_not_remove_records_or_mark_all_photos_missing(self):
         f = self.f
