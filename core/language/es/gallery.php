@@ -243,6 +243,7 @@ $lang = array_merge($lang, array(
 	'ROTATE_IMAGE'					=> 'Girar imagen',
 	'ROTATE_IMAGE_ANGLE' => 'Ángulo de rotación no válido. Selecciona 90°, 180° o 270°.',
 	'ROTATE_IMAGE_FUNCTION' => 'No se puede girar la imagen. Vuelve a intentarlo sin girarla.',
+	'ROTATE_IMAGE_MOVE_SEPARATELY' => 'Gira la imagen y muévela al álbum personal en dos pasos distintos.',
 	'ROTATE_LEFT'					=> '90° a la izquierda',
 	'ROTATE_NONE'					=> 'ninguno',
 	'ROTATE_RIGHT'					=> '90° a la derecha',

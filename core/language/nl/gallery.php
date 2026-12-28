@@ -242,6 +242,7 @@ $lang = array_merge($lang, array(
 	'ROTATE_IMAGE'        => 'Afbeelding draaien',
 	'ROTATE_IMAGE_ANGLE' => 'Ongeldige draaihoek. Kies 90°, 180° of 270°.',
 	'ROTATE_IMAGE_FUNCTION' => 'De afbeelding kan niet worden gedraaid. Probeer het opnieuw zonder de afbeelding te draaien.',
+	'ROTATE_IMAGE_MOVE_SEPARATELY' => 'Draai de afbeelding en verplaats deze in twee afzonderlijke stappen naar het persoonlijke album.',
 	'ROTATE_LEFT'         => '90° links',
 	'ROTATE_NONE'         => 'geen',
 	'ROTATE_RIGHT'        => '90° rechts',

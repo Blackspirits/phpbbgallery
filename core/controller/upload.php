@@ -204,12 +204,12 @@ class upload
 			$process->set_username($this->user->data['username']);
 			$process->set_allow_comments($default_comments);
 			$process->upload_file(1);
-			if (!empty($process->errors))
+			if (!$process->images)
 			{
 				return new \Symfony\Component\HttpFoundation\JsonResponse(array(
 					'files'	=> array(
 						array(
-							'error'	=> implode(',', $process->errors)
+							'error'	=> $process->errors ? implode(',', $process->errors) : $this->language->lang('UPLOAD_NO_FILE')
 						)
 					)
 				));
@@ -226,7 +226,12 @@ class upload
 			$approved = $this->auth->acl_check('i_approve', $album_id, $album_data['album_user_id']);
 			$saved = $this->finish_upload($album_id, $approved, $album_data['album_contest']);
 
-			// So if all is fine let's prepare response
+			// Quick uploads have no second form. Clean up only unclaimed files from this request.
+			$failed = array_diff($process->images, $saved);
+			if ($failed && !$this->image->delete_orphans($failed))
+			{
+				$process->new_error($this->language->lang('NO_WRITE_ACCESS'));
+			}
 			$response = array();
 			foreach ($process->errors as $error)
 			{
@@ -401,7 +406,7 @@ class upload
 		{
 			if ($submit)
 			{
-				$upload_files_limit = $this->remaining_slots($album_id, $album_data);
+				$upload_files_limit = $this->remaining_slots($album_id, $album_data, true);
 				$description_array = $this->request->variable('message', array(''), true);
 				foreach ($description_array as $var)
 				{
@@ -432,6 +437,18 @@ class upload
 				$saved = $this->finish_upload($album_id, $approved, $album_data['album_contest']);
 				$error = implode('<br />', $process->errors);
 				$process->images = array_diff($process->images, $saved);
+				if ($process->images)
+				{
+					// A second request may already have published a failed claim.
+					// Only offer genuine pending rows, with the submitted form values.
+					$submitted = $process->image_data;
+					$process->get_images($process->generate_hidden_fields());
+					$process->image_data = array_intersect_key($submitted, $process->image_data);
+					if (!$saved && !$process->images)
+					{
+						trigger_error('UPLOAD_NO_FILE');
+					}
+				}
 				if ($saved)
 				{
 					$key = $approved ? 'ALBUM_UPLOAD_SUCCESSFUL' : 'ALBUM_UPLOAD_NEED_APPROVAL';
@@ -457,6 +474,7 @@ class upload
 					'U_IMAGE'		=> $this->image->generate_link('thumbnail', 'plugin', $image_id, $data['image_name'], $album_id),
 					'IMAGE_NAME'	=> $data['image_name'],
 					'IMAGE_DESC'	=> $data['image_desc'],
+					'ROTATION'		=> $data['rotation'] ?? 0,
 				));
 				$num_images++;
 			}
@@ -483,17 +501,17 @@ class upload
 	}
 
 	/** Recheck the remaining album and member allowances on both upload steps. */
-	private function remaining_slots($album_id, $album_data)
+	private function remaining_slots($album_id, $album_data, $retry = false)
 	{
 		$limit = (int) $this->gallery_config->get('num_uploads');
 		$album_limit = (int) $this->gallery_config->get('album_images');
 		if ($album_limit >= 0)
 		{
-			if ($album_data['album_images'] >= $album_limit)
+			if (!$retry && $album_data['album_images_real'] >= $album_limit)
 			{
 				trigger_error('ALBUM_REACHED_QUOTA');
 			}
-			$limit = min($limit, $album_limit - $album_data['album_images']);
+			$limit = min($limit, $album_limit - $album_data['album_images_real']);
 		}
 		if (!$this->auth->acl_check('i_unlimited', $album_id, $album_data['album_user_id']))
 		{
@@ -506,17 +524,17 @@ class upload
 			$own_images = (int) $this->db->sql_fetchfield('count');
 			$this->db->sql_freeresult($result);
 			$member_limit = (int) $this->auth->acl_check('i_count', $album_id, $album_data['album_user_id']);
-			if ($own_images >= $member_limit)
+			if (!$retry && $own_images >= $member_limit)
 			{
 				trigger_error($this->language->lang('USER_REACHED_QUOTA', $member_limit));
 			}
 			$limit = min($limit, $member_limit - $own_images);
 		}
-		if ($limit <= 0)
+		if (!$retry && $limit <= 0)
 		{
 			trigger_error('QUOTA_REACHED');
 		}
-		return $limit;
+		return max(0, $limit);
 	}
 
 	/**
@@ -537,6 +555,8 @@ class upload
 				// Preserve the submitted values on the retry form without writing them to the database.
 				$process->image_data[$image_id]['image_name'] = $process->get_name();
 				$process->image_data[$image_id]['image_desc'] = $process->get_description();
+				$angle = $process->get_rotating();
+				$process->image_data[$image_id]['rotation'] = in_array($angle, array(90, 180, 270), true) ? $angle : 0;
 			}
 		}
 
@@ -564,8 +584,6 @@ class upload
 			$this->notification_helper->notify('approval', $data);
 		}
 
-		$this->image->handle_counter($saved, true);
-		$this->album->update_info($album_id);
 		return $saved;
 	}
 

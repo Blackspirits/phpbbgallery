@@ -123,7 +123,8 @@ jobs:
 
             - name: Setup EPV
               if: ${{ env.EPV != 0 }}
-              run: composer require phpbb/epv:dev-master --dev --no-interaction --ignore-platform-reqs
+              # Use the same EPV revision as the checked package and its summary parser.
+              run: composer require phpbb/epv:dev-master#8ecb57b61a23a7925b0adbf7b53016e4efee4a24 --dev --no-interaction --ignore-platform-reqs
               working-directory: ./phpBB3/phpBB
 
             - name: Run code sniffer Core
@@ -393,7 +394,11 @@ jobs:
               env:
                   IMAGE: ${{ matrix.db }}
               run: |
-                  actual=$(psql -U postgres -Atc 'SHOW server_version')
+                  if ! command -v psql >/dev/null; then
+                      sudo apt-get update
+                      sudo apt-get install -y postgresql-client
+                  fi
+                  actual=$(psql -X -v ON_ERROR_STOP=1 -h "$PGHOST" -U postgres -Atc 'SHOW server_version')
                   expected=${IMAGE#*:}
                   echo "Requested PostgreSQL $expected, connected to $actual"
                   [[ "$actual" == "$expected".* || "$actual" == "$expected" ]]

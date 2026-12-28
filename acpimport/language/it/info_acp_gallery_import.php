@@ -43,6 +43,7 @@ $lang = array_merge($lang, [
 	'IMPORT_USERS_PEGA'				=> 'Carica alla galleria personale dell\'utente.',
 
 	'IMPORT_AMBIGUOUS_FILENAME'		=> 'Più file nella cartella di importazione hanno il nome «%s». Lascia nella cartella solo il file che vuoi importare, sposta gli altri in un’altra cartella e ricarica questa pagina.',
+	'IMPORT_RESUMED_COUNT'			=> 'Il vecchio registro non permette di determinare il totale precedente. Il conteggio include solo le immagini importate dalla ripresa di questo lotto.',
 	'IMPORT_CHECK_STATUS'			=> 'Il database non ha confermato l’importazione. Ricarica questa pagina per verificare il lotto e riprendere in sicurezza.',
 	'IMPORT_IN_PROGRESS'			=> 'Questo lotto di immagini è già in fase di importazione.',
 	'MISSING_IMPORT_SCHEMA'			=> 'Lo schema di importazione specificato (%s) non e\' stato trovato.',

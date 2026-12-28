@@ -234,8 +234,18 @@ class cleanup
 					{
 						return true;
 					}
-					// Keep the claimed file under its recovery name. Restoring it by
-					// rename could overwrite a later change at the original path.
+					// Restore a late replacement only if the original name is still free.
+					// A link cannot overwrite a third writer. Without links, retain the
+					// recovery copy and report both directories to the administrator.
+					$replacement = @lstat($claimed);
+					if ($replacement && ($replacement['mode'] & 0170000) === 0100000 && function_exists('link') && @link($claimed, $source))
+					{
+						clearstatcache();
+						if ($this->matches_file($replacement, @lstat($claimed)) && $this->matches_file($replacement, @lstat($source)))
+						{
+							@unlink($claimed);
+						}
+					}
 					$changed = true;
 				}
 			}

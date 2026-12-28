@@ -243,6 +243,7 @@ $lang = array_merge($lang, array(
 	'ROTATE_IMAGE'        => 'Bild drehen',
 	'ROTATE_IMAGE_ANGLE' => 'Ungültiger Drehwinkel. Wähle 90°, 180° oder 270°.',
 	'ROTATE_IMAGE_FUNCTION' => 'Das Drehen von Bildern ist nicht verfügbar. Versuche es erneut, ohne das Bild zu drehen.',
+	'ROTATE_IMAGE_MOVE_SEPARATELY' => 'Drehe das Bild und verschiebe es in getrennten Schritten in das persönliche Album.',
 	'ROTATE_LEFT'         => '90° links',
 	'ROTATE_NONE'         => 'nicht drehen',
 	'ROTATE_RIGHT'        => '90° rechts',

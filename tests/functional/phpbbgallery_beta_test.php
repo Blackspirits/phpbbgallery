@@ -2310,80 +2310,6 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 			$this->assertStringContainsString('display: none;', $crawler->filter('div#recent-comments')->attr('style'));
 		}
 	}*/
-	/*public function test_prepare_rrc_gindex_pegas()
-	{
-		$this->login();
-		$this->add_lang_ext('phpbbgallery/core', 'gallery');
-		$this->add_lang_ext('phpbbgallery/core', 'gallery_ucp');
-		$this->add_lang('ucp');
-
-		$crawler = self::request('GET', 'ucp.php?i=-phpbbgallery-core-ucp-main_module&mode=manage_albums&sid='  . $this->sid);
-
-		$upload_url = substr($crawler->filter('a:contains("' . $this->lang('UPLOAD_IMAGE') . '")')->attr('href'), 1);
-
-		$crawler = self::request('GET', $upload_url);
-		$form = $crawler->selectButton($this->lang('CONTINUE'))->form();
-		$form['files'] = array(__DIR__ . '/images/valid.jpg');
-		$crawler = self::submit($form);
-		$form = $crawler->selectButton($this->lang['SUBMIT'])->form();
-		$form['image_name'] = array(
-			0 => 'Image in Personal album',
-		);
-		$crawler = self::submit($form);
-
-		$this->assertContainsLang('ALBUM_UPLOAD_SUCCESSFUL', $crawler->text());
-
-		//$crawler = self::request('GET', 'app.php/gallery/album/1');
-		$meta = $crawler->filter('meta[http-equiv="refresh"]')->attr('content');
-
-		$url = $this->get_url_from_meta($meta);
-		$crawler = self::request('GET', substr($url, 1));
-
-		$this->assertStringContainsString('Image in Personal album', $crawler->text());
-
-		$this->logout();
-	}*/
-	/**
-	* @dataProvider yes_no_data
-	*/
-	/*public function test_rrc_gindex_pegas($option)
-	{
-		$this->login();
-		$this->admin_login();
-		$this->add_lang_ext('phpbbgallery/core', 'gallery');
-		$this->add_lang_ext('phpbbgallery/core', 'gallery_acp');
-		$this->add_lang('common');
-
-		// Change option
-		$crawler = self::request('GET', 'adm/index.php?i=-phpbbgallery-core-acp-config_module&mode=main&sid=' . $this->sid);
-		$form = $crawler->selectButton('submit')->form();
-		$form->setValues(array(
-			'config[rrc_gindex_pegas]'	=> $option,
-		));
-		$crawler = self::submit($form);
-		// Should be updated
-		$this->assertContainsLang('GALLERY_CONFIG_UPDATED', $crawler->text());
-
-		//Test
-
-		if ($option == 1)
-		{
-			$crawler = self::request('GET', 'app.php/gallery/search/recent');
-			$this->assertStringContainsString('Image in Personal album', $crawler->text());
-			$crawler = self::request('GET', 'app.php/gallery/search/random');
-			$this->assertStringContainsString('Image in Personal album', $crawler->text());
-		}
-		else
-		{
-			$crawler = self::request('GET', 'app.php/gallery/search/recent');
-			$this->assertStringNotContainsString('Image in Personal album', $crawler->text());
-			$crawler = self::request('GET', 'app.php/gallery/search/random');
-			$this->assertStringNotContainsString('Image in Personal album', $crawler->text());
-		}
-		$this->logout();
-	}
-	// END RRC GINDEX TESTS*/
-
 	// START PHPBB INTEGRATION
 	// profile_pega test is in charlie
 	public function test_rrc_profile_items()
@@ -2424,4 +2350,60 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		$this->logout();
 	}
 	// END PHPBB INTEGRATION
+
+	public function test_personal_album_order_and_search_visibility()
+	{
+		$this->login();
+		$this->admin_login();
+		$this->add_lang_ext('phpbbgallery/core', 'gallery');
+		$this->add_lang_ext('phpbbgallery/core', 'gallery_acp');
+
+		// Use the personal album created by the alpha scenarios, not a public album ID.
+		$crawler = self::request('GET', 'ucp.php?i=-phpbbgallery-core-ucp-main_module&mode=manage_albums&sid=' . $this->sid);
+		$upload_url = $crawler->filter('a:contains("' . $this->lang('UPLOAD_IMAGE') . '")')->attr('href');
+		$this->assertSame(1, preg_match('#(app.php/gallery/album/[0-9]+)/upload#', $upload_url, $matches));
+		$album_url = $matches[1];
+		$names = array('Zebra portrait', 'Apple portrait');
+		foreach ($names as $name)
+		{
+			$crawler = self::request('GET', $album_url . '/upload');
+			$form = $crawler->selectButton($this->lang('CONTINUE'))->form();
+			$form['files'] = array(__DIR__ . '/images/valid.jpg');
+			$crawler = self::submit($form);
+			$form = $crawler->selectButton($this->lang('SUBMIT'))->form();
+			$form['image_name'] = array($name);
+			$crawler = self::submit($form);
+			$this->assertContainsLang('ALBUM_UPLOAD_SUCCESSFUL', $crawler->text());
+		}
+
+		foreach (array('a' => array_reverse($names), 'd' => $names) as $direction => $expected)
+		{
+			$crawler = self::request('GET', $album_url . '?sk=n&sd=' . $direction);
+			$photos = $crawler->filter('div.polaroid:contains(" portrait")');
+			$this->assertCount(2, $photos);
+			foreach ($expected as $position => $title)
+			{
+				$this->assertStringContainsString($title, $photos->eq($position)->text());
+			}
+		}
+
+		foreach (array(0, 1) as $enabled)
+		{
+			$crawler = self::request('GET', 'adm/index.php?i=-phpbbgallery-core-acp-config_module&mode=main&sid=' . $this->sid);
+			$form = $crawler->selectButton('submit')->form();
+			$form->setValues(array('config[rrc_gindex_pegas]' => $enabled));
+			$crawler = self::submit($form);
+			$this->assertContainsLang('GALLERY_CONFIG_UPDATED', $crawler->text());
+
+			foreach (array('recent', 'random') as $search)
+			{
+				$crawler = self::request('GET', 'app.php/gallery/search/' . $search);
+				foreach ($names as $name)
+				{
+					$this->assertSame((bool) $enabled, strpos($crawler->text(), $name) !== false, $search . ' ' . $name);
+				}
+			}
+		}
+		$this->logout();
+	}
 }

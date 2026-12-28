@@ -279,11 +279,14 @@ class CleanupTest(unittest.TestCase):
                 return \rename($path, $target);
             }
         """)
-        result = confirm(f, doc)
+        try:
+            result = confirm(f, doc)
+        finally:
+            helper.unlink()
         self.assertEqual(f.status, 200)
         self.assertTrue(result.xpath('//*[contains(@class,"errorbox")]'))
         self.assertIn('recovered-', result.text_content())
-        self.assertIn(b'edited', [p.read_bytes() for p in f.source.glob('*.jpg')])
+        self.assertEqual(source.read_bytes(), b'edited')
         self.assertIn(data, [p.read_bytes() for p in f.inbox.glob('*.jpg')])
 
     def test_scans_offer_only_completed_uploads(self):
@@ -363,8 +366,8 @@ class CleanupTest(unittest.TestCase):
         doc = f.submit(self.form(), **{'author[]': [key], 'comment[]': [comment],
                                       'new_author': 'ADMIN', 'submit': 'Submit'})
         self.assertEqual(f.status, 200)
-        self.assertNotIn('Guest', doc.text_content())
         author = f.sql('SELECT user_id,username,user_colour FROM g_users WHERE user_id=2').fetchone()
+        self.assertIn(f'Author changed to “{author[1]}”.', doc.xpath('//p/text()'))
         self.assertEqual(f.sql('''SELECT image_user_id,image_username,image_user_colour,
                                image_username_clean FROM g_gallery_images''').fetchone(), author + ('admin',))
         self.assertEqual(f.sql('''SELECT comment_user_id,comment_username,comment_user_colour

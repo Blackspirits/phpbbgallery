@@ -313,16 +313,17 @@ class main_module
 			$db->sql_query($sql);
 		}
 
+		$notice = !empty($receipt['resumed_count']) ? $user->lang('IMPORT_RESUMED_COUNT') . '<br />' : '';
 		if ($next)
 		{
 			meta_refresh(1, $this->u_action . "&amp;import_schema=$next");
-			trigger_error($user->lang('IMPORT_DEBUG_MES', $receipt['done_images'], $receipt['remaining']));
+			trigger_error($notice . $user->lang('IMPORT_DEBUG_MES', $receipt['done_images'], $receipt['remaining']));
 		}
 		if ($receipt['errors'])
 		{
-			trigger_error($user->lang('IMPORT_FINISHED_ERRORS', $receipt['done_images']) . implode('<br />', $receipt['errors']) . adm_back_link($this->u_action), E_USER_WARNING);
+			trigger_error($notice . $user->lang('IMPORT_FINISHED_ERRORS', $receipt['done_images']) . implode('<br />', $receipt['errors']) . adm_back_link($this->u_action), E_USER_WARNING);
 		}
-		trigger_error($user->lang('IMPORT_FINISHED', $receipt['done_images']) . adm_back_link($this->u_action));
+		trigger_error($notice . $user->lang('IMPORT_FINISHED', $receipt['done_images']) . adm_back_link($this->u_action));
 	}
 
 	/** Decode a normalisation-safe key for display only, never for a filesystem lookup. */
@@ -402,6 +403,7 @@ class main_module
 				'next'			=> $next,
 				'originals'		=> $originals,
 				'done_images'	=> $batch['done_images'],
+				'resumed_count'	=> !empty($batch['resumed_count']),
 				'remaining'		=> count($batch['images']),
 				'errors'		=> $next ? array() : $batch['errors'],
 			);

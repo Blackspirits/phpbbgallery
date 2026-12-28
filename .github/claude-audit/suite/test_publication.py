@@ -1,0 +1,214 @@
+"""Publish pending photos only once and within the current album and member limits."""
+
+from concurrent.futures import ThreadPoolExecutor
+import io
+import json
+from pathlib import Path
+import tempfile
+import time
+import unittest
+import zipfile
+
+from lxml import html
+from PIL import Image
+
+from lab import Forum, fresh, install, jpeg, server
+from web import confirm
+
+
+class PublicationTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.template = install(Path(temp.name))
+
+    def setUp(self):
+        board = fresh(self.template)
+        self.f = f = board.__enter__()
+        self.addCleanup(board.__exit__, None, None, None)
+        self.album = f.album()
+        f.role(self.album)
+        f.config('allow_rotate', 1)
+        f.config('num_uploads', 2)
+        f.login()
+        self.path = f'app.php/gallery/album/{self.album}/upload'
+
+    def quota(self, album, member):
+        f = self.f
+        f.sql('UPDATE g_gallery_roles SET i_unlimited=0,i_count=?', member)
+        f.sql("UPDATE g_gallery_users SET user_permissions='' WHERE user_id=2")
+        f.config('album_images', album)
+        f.purge()
+
+    def edit(self, *names):
+        upload = self.f.visit(self.path).get_element_by_id('postform')
+        result = self.f.post_upload(upload, [(name + '.jpg', jpeg()) for name in names])
+        return html.fromstring(result.read(), base_url=result.geturl()).get_element_by_id('postform')
+
+    def check_totals(self, n):
+        f = self.f
+        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images WHERE image_status=1'), n)
+        self.assertEqual(f.value('SELECT album_images FROM g_gallery_albums'), n)
+        self.assertEqual(f.value('SELECT SUM(user_images) FROM g_gallery_users WHERE user_id=2') or 0, n)
+        self.assertEqual(int(f.value("SELECT config_value FROM g_config WHERE config_name='phpbb_gallery_num_images'")), n)
+
+    def test_quota_retry_preserves_each_rotation_and_caption(self):
+        f = self.f
+        form = self.edit('first', 'second')
+        fields = {'image_name[0]': 'One', 'image_name[1]': 'Two', 'message[0]': 'A',
+                  'message[1]': 'B', 'rotate[0]': '90', 'rotate[1]': '270'}
+        for album, member in ((1, 2), (0, 2), (2, 0)):
+            self.quota(album, member)
+            page = f.submit(form, **fields, submit='Submit')
+            self.assertEqual(f.status, 200)
+            form = page.get_element_by_id('postform')
+            self.assertEqual({key: form.fields.get(key) for key in fields}, fields)
+            self.check_totals(0)
+        self.quota(2, 2)
+        f.submit(form, submit='Submit')
+        self.check_totals(2)
+        for path, in f.sql('SELECT image_filename FROM g_gallery_images'):
+            with Image.open(f.source / path) as photo:
+                self.assertEqual(photo.size, (320, 480))
+
+    def test_failed_plain_update_does_not_lose_the_first_credit(self):
+        f = self.f
+        form = self.edit('first', 'second')
+        f.sql("""CREATE TRIGGER refused BEFORE UPDATE OF image_name ON g_gallery_images
+                 WHEN OLD.image_name='second' BEGIN SELECT RAISE(ABORT, 'fixture'); END""")
+        page = f.submit(form, **{'image_name[0]': 'One', 'image_name[1]': 'Two', 'message[1]': 'B',
+                                'rotate[0]': '90', 'rotate[1]': '0', 'submit': 'Submit'})
+        self.assertEqual(f.status, 200)
+        self.assertIn('SQL error', page.text_content())
+        self.check_totals(1)
+        self.assertEqual(f.sql('SELECT image_status,image_name FROM g_gallery_images ORDER BY image_id').fetchall(),
+                         [(1, 'One'), (3, 'second')])
+        retry = page.get_element_by_id('postform')
+        self.assertNotIn('image_name[1]', retry.fields)
+        self.assertEqual((retry.fields.get('image_name[0]'), retry.fields.get('message[0]')), ('Two', 'B'))
+        f.sql('DROP TRIGGER refused')
+        f.submit(retry, submit='Submit')
+        self.check_totals(2)
+
+    def test_mixed_quick_upload_returns_successes_and_errors(self):
+        f = self.f
+        form = f.visit(self.path).get_element_by_id('postform')
+        response = json.load(f.post_upload(form, [('first.jpg', jpeg()), ('empty.jpg', b'')], quick=True))
+        self.assertEqual(len([s for s in response['files'] if s.get('url')]), 1)
+        self.assertEqual(len([s for s in response['files'] if s.get('error')]), 1)
+        self.check_totals(1)
+        self.assertFalse(f.value('SELECT COUNT(*) FROM g_gallery_images WHERE image_status=3'))
+
+    def test_quick_zip_publishes_only_valid_entries_that_fit(self):
+        f = self.f
+        f.config('allow_zip', 1)
+        for limit, second in [(2, b''), (2, jpeg())]:
+            self.quota(limit, 5)
+            data = io.BytesIO()
+            with zipfile.ZipFile(data, 'w') as archive:
+                archive.writestr('landscape.jpg', jpeg())
+                archive.writestr('portrait.jpg', second)
+            _, rows = f.upload(self.album, 'images.zip', data.getvalue(), quick=True)
+            self.assertEqual(len([row for row in rows if row.get('url')]), 1)
+            self.assertEqual(len([row for row in rows if row.get('error')]), 1)
+            self.assertFalse(f.value('SELECT COUNT(*) FROM g_gallery_images WHERE image_status=3'))
+        self.check_totals(2)
+
+    def test_rejected_quick_update_leaves_no_pending_copy(self):
+        f = self.f
+        before = set(f.source.iterdir())
+        f.sql("""CREATE TRIGGER refused BEFORE UPDATE OF image_status ON g_gallery_images
+                 BEGIN SELECT RAISE(ABORT, 'fixture'); END""")
+        _, rows = f.upload(self.album, 'quick.jpg', jpeg(), quick=True)
+        self.assertEqual(len(rows), 1)
+        self.assertIn('SQL error', rows[0]['error'])
+        self.check_totals(0)
+        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 0)
+        self.assertEqual(set(f.source.iterdir()), before)
+
+    def test_credit_write_failure_rolls_back_the_claim(self):
+        f = self.f
+        f.sql("INSERT OR REPLACE INTO g_gallery_users (user_id,user_permissions,user_images) VALUES(2,'',0)")
+        form = self.edit('photo')
+        f.sql("""CREATE TRIGGER refused BEFORE UPDATE OF user_images ON g_gallery_users
+                 BEGIN SELECT RAISE(ABORT, 'fixture'); END""")
+        doc = f.submit(form, **{'image_name[0]': 'Changed', 'submit': 'Submit'})
+        self.assertIn('SQL error', doc.text_content())
+        self.check_totals(0)
+        self.assertEqual(f.sql('SELECT image_status,image_name FROM g_gallery_images').fetchone(), (3, 'photo'))
+        f.sql('DROP TRIGGER refused')
+        f.submit(doc.get_element_by_id('postform'), submit='Submit')
+        self.check_totals(1)
+
+    def test_moderation_rechecks_a_reduced_album_limit(self):
+        f = self.f
+        f.sql('UPDATE g_gallery_roles SET i_approve=0,m_status=1')
+        self.quota(2, 3)
+        f.submit(self.edit('first', 'second'), submit='Submit')
+        ids = f.sql('SELECT image_id FROM g_gallery_images WHERE image_status=0 ORDER BY image_id').fetchall()
+        self.assertEqual(len(ids), 2)
+        self.quota(1, 3)
+        for key, in ids:
+            page = confirm(f, f.visit(f'app.php/gallery/moderate/image/{key}/approve'))
+            self.assertEqual(f.status, 200)
+        self.assertIn('quota', page.text_content())
+        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images WHERE image_status=0'), 1)
+        self.check_totals(1)
+
+    def race(self, same, album, member, angle='0'):
+        f = self.f
+        self.quota(album, member)
+        first = self.edit('first')
+        second = first if same else self.edit('second')
+        # Stop one worker after reading the pending batch and before publication.
+        # The second PHP process finishes, leaving the first a stale view.
+        controller = f.board / 'ext/phpbbgallery/core/controller/upload.php'
+        source = controller.read_text()
+        marker = '$saved = $this->finish_upload('
+        self.assertEqual(source.count(marker), 2)
+        controller.write_text(source.replace(marker, """
+            if (is_file('pause-publication')) {
+                unlink('pause-publication');
+                touch('paused');
+                for ($i = 0; $i < 700 && !is_file('resume'); $i++) usleep(20000);
+            }
+        """ + marker))
+        with server(f.board) as (base, logs):
+            other = Forum(f.board, base, logs)
+            self.addCleanup(other.db.close)
+            for cookie in f.cookies.cookiejar:
+                other.cookies.cookiejar.set_cookie(cookie)
+            time.sleep(1.05)
+            (f.board / 'pause-publication').touch()
+            fields = {**dict(first.form_values()), 'image_name[0]': 'Late', 'rotate[0]': angle, 'submit': 'Submit'}
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                late = pool.submit(other.visit, self.path, fields)
+                try:
+                    for _ in range(400):
+                        if (f.board / 'paused').exists() or late.done():
+                            break
+                        time.sleep(.02)
+                    self.assertTrue((f.board / 'paused').exists())
+                    f.submit(second, **{'image_name[0]': 'Winner', 'submit': 'Submit'})
+                    self.assertEqual(f.status, 200)
+                finally:
+                    (f.board / 'resume').touch()
+                doc = late.result()
+                self.assertEqual(other.status, 200)
+                self.assertNotIn('uploaded successfully', doc.text_content())
+                if same:
+                    self.assertFalse(doc.xpath('//input[@name="upload_ids[0]"]'))
+                else:
+                    self.assertEqual(doc.get_element_by_id('postform').fields.get('image_name[0]'), 'Late')
+        self.check_totals(1)
+        self.assertEqual(f.value('SELECT image_name FROM g_gallery_images WHERE image_status=1'), 'Winner')
+
+    def test_double_submit_counts_once_even_with_spare_capacity(self):
+        self.race(True, 5, 5)
+
+    def test_last_album_slot(self):
+        self.race(False, 1, 5)
+
+    def test_last_member_slot_with_rotation(self):
+        self.race(False, 5, 1, '90')

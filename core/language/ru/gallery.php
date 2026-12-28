@@ -227,6 +227,7 @@ $lang = array_merge($lang, array(
 	'ROTATE_IMAGE'					=> 'Повернуть фото',
 	'ROTATE_IMAGE_ANGLE' => 'Недопустимый угол поворота. Выберите 90°, 180° или 270°.',
 	'ROTATE_IMAGE_FUNCTION' => 'Поворот изображения недоступен. Повторите попытку без поворота.',
+	'ROTATE_IMAGE_MOVE_SEPARATELY' => 'Поверните изображение и переместите его в личный альбом за два отдельных шага.',
 	'ROTATE_LEFT'					=> '270°',
 	'ROTATE_NONE'					=> 'нет',
 	'ROTATE_RIGHT'					=> '90°',

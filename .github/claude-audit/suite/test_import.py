@@ -1,6 +1,7 @@
 """ACP import regressions. Run python3 -m unittest test_import inside the audit lab."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import json
 import re
 import socket
 import tempfile
@@ -104,6 +105,40 @@ class ImportTest(unittest.TestCase):
         self.assertEqual((f.inbox / 'wrong.jpg').read_bytes(), original)
         self.assertEqual(len(set(f.source.iterdir()) - before), 10)
 
+    def test_rejected_png_with_jpeg_extension_leaves_no_files_or_rows(self):
+        f = self.f
+        original = f.inbox / 'sample.jpg'
+        image(original, fmt='PNG')
+        data = original.read_bytes()
+        before = set(f.source.iterdir())
+        link, _ = queue(f, import_form(f), [original.name])
+        self.assertTrue(link)
+        doc = f.visit(link)
+        self.assertIn(original.name, doc.text_content())
+        self.assertEqual(original.read_bytes(), data)
+        self.assertEqual(set(f.source.iterdir()), before)
+        self.assert_counts(0)
+
+    def test_mismatch_between_two_valid_photos_imports_exactly_two(self):
+        f = self.f
+        names = ['one.jpg', 'wrong.jpg', 'three.jpg']
+        for name in names:
+            image(f.inbox / name, fmt='PNG' if name == 'wrong.jpg' else 'JPEG')
+        original = (f.inbox / 'wrong.jpg').read_bytes()
+        before = set(f.source.iterdir())
+        link, _ = queue(f, import_form(f), names)
+        self.assertTrue(link)
+        doc = f.visit(link)
+        self.assertIn('2 images imported.', doc.text_content())
+        self.assertIn('wrong.jpg', doc.text_content())
+        self.assert_counts(2)
+        self.assertEqual(f.value('SELECT album_images FROM g_gallery_albums'), 2)
+        saved = list(f.sql('SELECT image_name, image_filename FROM g_gallery_images ORDER BY image_id'))
+        self.assertEqual([name for name, _ in saved], ['one', 'three'])
+        self.assertEqual(set(f.source.iterdir()) - before, {f.source / file for _, file in saved})
+        self.assertEqual((f.inbox / 'wrong.jpg').read_bytes(), original)
+        self.assertEqual(list(f.inbox.glob('*.jpg')), [f.inbox / 'wrong.jpg'])
+
     def test_missing_filename_is_readable_and_escaped(self):
         f = self.f
         name = ' <b>Tom & "Jerry".jpg'
@@ -178,7 +213,11 @@ class ImportTest(unittest.TestCase):
         time.sleep(2.02 - time.time() % 1)
         one, _ = queue(f, first, ['one.jpg'], wait=False)
         two, _ = queue(f, second, ['two.jpg'], wait=False)
+        self.assertTrue(one and two)
         self.assertNotEqual(one, two)
+        starts = [json.loads(path.read_text())['start_time'] for path in f.inbox.glob('*.json')]
+        self.assertEqual(len(starts), 2)
+        self.assertEqual(starts[0], starts[1])
         f.visit(one)
         self.assertEqual(colour(f.source / f.value('SELECT image_filename FROM g_gallery_images')), 'vermelho')
         self.assertTrue((f.inbox / 'two.jpg').exists())
@@ -194,6 +233,7 @@ class ImportTest(unittest.TestCase):
         with denied_access(f.inbox):
             self.assertEqual(queue(f, import_form(f), names), (None, False))
             self.assertEqual(f.status, 200)
+            self.assertEqual(list(f.inbox.glob('*.json')), [])
         link, _ = queue(f, import_form(f), names)
         with denied_access(f.inbox):
             self.assertIsNone(redirect(f.visit(link)))

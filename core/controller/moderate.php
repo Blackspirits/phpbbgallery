@@ -296,9 +296,13 @@ class moderate
 				{
 					foreach ($image_groups as $source_album_id => $approve_array)
 					{
-						$this->image->approve_images($approve_array, $source_album_id);
+						$changed = $this->image->approve_images($approve_array, $source_album_id);
+						if ($changed === false)
+						{
+							trigger_error('ALBUM_REACHED_QUOTA');
+						}
 						$this->album->update_info($source_album_id);
-						$count = $count + count($approve_array);
+						$count += $changed;
 					}
 
 					$message = $this->language->lang('WAITING_APPROVED_IMAGE', $count);
@@ -546,9 +550,13 @@ class moderate
 				switch ($action)
 				{
 					case 'approve':
-						$this->image->approve_images($actions_array, $album_id);
+						$changed = $this->image->approve_images($actions_array, $album_id);
+						if ($changed === false)
+						{
+							trigger_error('ALBUM_REACHED_QUOTA');
+						}
 						$this->album->update_info($album_id);
-						$message = $this->language->lang('WAITING_APPROVED_IMAGE', count($actions_array));
+						$message = $this->language->lang('WAITING_APPROVED_IMAGE', $changed);
 					break;
 
 					case 'unapprove':
@@ -558,9 +566,13 @@ class moderate
 					break;
 
 					case 'lock':
-						$this->image->lock_images($actions_array, $album_id);
+						$changed = $this->image->lock_images($actions_array, $album_id);
+						if ($changed === false)
+						{
+							trigger_error('ALBUM_REACHED_QUOTA');
+						}
 						$this->album->update_info($album_id);
-						$message = $this->language->lang('WAITING_LOCKED_IMAGE', count($actions_array));
+						$message = $this->language->lang('WAITING_LOCKED_IMAGE', $changed);
 					break;
 
 					case 'delete':
@@ -795,11 +807,15 @@ class moderate
 			$np = $this->request->variable('notify_poster', '');
 			$notify_poster = ($action == 'approve' && $np);
 			$image_id_ary = array($image_id);
-			$this->image->approve_images($image_id_ary, $album_data['album_id']);
+			$changed = $this->image->approve_images($image_id_ary, $album_data['album_id']);
+			if ($changed === false)
+			{
+				trigger_error('ALBUM_REACHED_QUOTA');
+			}
 			$this->album->update_info($album_data['album_id']);
 			// So we need to see if there are still unapproved images in the album
 			$this->notification_helper->read('approval', $album_data['album_id']);
-			$message = $this->language->lang('WAITING_APPROVED_IMAGE', 1);
+			$message = $this->language->lang('WAITING_APPROVED_IMAGE', $changed);
 			meta_refresh($meta_refresh_time, $image_backlink);
 			trigger_error($message);
 		}
@@ -957,9 +973,13 @@ class moderate
 		if (confirm_box(true))
 		{
 			$image_id_ary = array($image_id);
-			$this->image->lock_images($image_id_ary, $album_data['album_id']);
-			// To DO - add notification
-			$message = sprintf($this->language->lang('WAITING_LOCKED_IMAGE',1));
+			$changed = $this->image->lock_images($image_id_ary, $album_data['album_id']);
+			if ($changed === false)
+			{
+				trigger_error('ALBUM_REACHED_QUOTA');
+			}
+			$this->album->update_info($album_data['album_id']);
+			$message = sprintf($this->language->lang('WAITING_LOCKED_IMAGE',$changed));
 			meta_refresh($meta_refresh_time, $image_backlink);
 			trigger_error($message);
 		}

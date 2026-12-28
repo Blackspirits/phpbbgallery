@@ -210,6 +210,8 @@ class core_url_test extends core_base
             $phpbb_filesystem = new \phpbb\filesystem\filesystem();
             $this->assertTrue($url->_file_exists($file, 'phpbb', ''));
             $this->assertTrue($url->_is_writable($file, 'phpbb', ''));
+            // A regular file cannot act as the parent directory, even when running as root.
+            $this->assertFalse($url->_is_writable('child', 'phpbb', $file . '.php/'));
         }
         finally
         {

@@ -241,6 +241,7 @@ $lang = array_merge($lang, array(
 	'ROTATE_IMAGE'        => 'Rotate image',
 	'ROTATE_IMAGE_ANGLE' => 'Invalid rotation angle. Select 90°, 180° or 270°.',
 	'ROTATE_IMAGE_FUNCTION' => 'Image rotation is unavailable. Try again without rotating the image.',
+	'ROTATE_IMAGE_MOVE_SEPARATELY' => 'Rotate the image and move it to the personal album in separate edits.',
 	'ROTATE_LEFT'         => '90° left',
 	'ROTATE_NONE'         => 'none',
 	'ROTATE_RIGHT'        => '90° right',

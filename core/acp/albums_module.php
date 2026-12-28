@@ -94,12 +94,15 @@ class albums_module
 
 					$errors = $manage_albums->delete_album($album_id, $action_images, $action_subalbums, $images_to_id, $subalbums_to_id);
 
+					// The album is already gone. Do not redisplay its deletion form.
+					if (isset($errors['cleanup']))
+					{
+						trigger_error($errors['cleanup'] . adm_back_link($this->u_action . '&amp;parent_id=' . $this->parent_id), E_USER_WARNING);
+					}
 					if (sizeof($errors))
 					{
 						break;
 					}
-
-					$cache->destroy('sql', $table_prefix . 'gallery_albums');
 
 					trigger_error($this->language->lang('ALBUM_DELETED') . adm_back_link($this->u_action . '&amp;parent_id=' . $this->parent_id));
 

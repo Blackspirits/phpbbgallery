@@ -35,6 +35,7 @@ $lang = array_merge($lang, array(
 
 	'LOG_ALBUM_ADD'							=> '<strong>Created new album</strong><br />» %s',
 	'LOG_ALBUM_DEL_ALBUM'					=> '<strong>Deleted album</strong><br />» %s',
+	'LOG_ALBUM_FILE_DELETE_FAILED' => 'Could not remove the file <strong>%s</strong> after deleting the album.',
 	'LOG_ALBUM_DEL_ALBUMS'					=> '<strong>Deleted album and its subalbums</strong><br />» %s',
 	'LOG_ALBUM_DEL_MOVE_ALBUMS'				=> '<strong>Deleted album and moved subalbums</strong> to %1$s<br />» %2$s',
 	'LOG_ALBUM_DEL_MOVE_IMAGES'				=> '<strong>Deleted album and moved images </strong> to %1$s<br />» %2$s',

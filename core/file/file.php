@@ -383,15 +383,31 @@ class file
 	 */
 	public function save_rotation($db, $table, $image_id, $filename, $changes, &$error, $pending = false)
 	{
+		return $this->save_image($db, $table, $image_id, $filename, $changes, $error, true, $pending);
+	}
+
+	/**
+	 * Use the same commit and recovery path with and without a staged rotation.
+	 * An upload supplies a writer that also reserves space and updates the counts.
+	 * @return int|false File size if rotated, zero if unchanged, false on failure.
+	 */
+	public function save_image($db, $table, $image_id, $filename, $changes, &$error, $rotate, $pending, callable $publish = null)
+	{
 		$error = 'SQL_ERROR_OCCURRED';
 		if ($db->get_transaction())
 		{
 			return false;
 		}
-		$tmp = $this->stage_image($this->gallery_config->get('jpg_quality'), $this->gallery_config->get('max_filesize'), $size, $error);
-		if ($tmp === false)
+		$tmp = false;
+		$size = 0;
+		if ($rotate)
 		{
-			return false;
+			$tmp = $this->stage_image($this->gallery_config->get('jpg_quality'), $this->gallery_config->get('max_filesize'), $size, $error);
+			if ($tmp === false)
+			{
+				return false;
+			}
+			$changes['filesize_upload'] = $size;
 		}
 
 		$backup = false;
@@ -399,36 +415,51 @@ class file
 		try
 		{
 			$error = 'SQL_ERROR_OCCURRED';
-			$changes['filesize_upload'] = $size;
 			$where = 'image_id = ' . (int) $image_id . " AND image_filename = '" . $db->sql_escape($filename) . "'";
-			$sql = 'UPDATE ' . $table . '
-				SET ' . $db->sql_build_array('UPDATE', $changes) . '
-				WHERE ' . $where;
-			if ($pending)
-			{
-				$sql .= ' AND image_status = ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN;
-			}
-			if (!$db->sql_transaction('begin') || !$db->sql_query($sql) || !$db->get_transaction())
+			if (!$db->sql_transaction('begin'))
 			{
 				return false;
 			}
-			// A repeated edit can have identical metadata. Publishing an orphan must change a row.
-			if (!$db->sql_affectedrows() && ($pending || !$this->rotation_matches($db, $table, $where, $changes)))
+			if ($publish)
 			{
-				return false;
+				if (!$publish($changes, $error) || !$db->get_transaction())
+				{
+					return false;
+				}
+			}
+			else
+			{
+				$sql = 'UPDATE ' . $table . '
+					SET ' . $db->sql_build_array('UPDATE', $changes) . '
+					WHERE ' . $where;
+				if ($pending)
+				{
+					$sql .= ' AND image_status = ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN;
+				}
+				// An edit may have identical metadata. Publishing must always change one row.
+				if (!$db->sql_query($sql) || !$db->get_transaction() ||
+					(!$db->sql_affectedrows() && ($pending || !$this->rotation_matches($db, $table, $where, $changes))))
+				{
+					return false;
+				}
 			}
 
-			$error = 'NO_WRITE_ACCESS';
-			$backup = $this->temporary_file();
-			$mode = @fileperms($this->image_source);
-			if (!$backup || $mode === false || !@copy($this->image_source, $backup) ||
-				!@chmod($backup, $mode & 0777) || @filesize($backup) !== @filesize($this->image_source) ||
-				!@rename($tmp, $this->image_source))
+			if ($rotate)
 			{
-				return false;
+				$error = 'NO_WRITE_ACCESS';
+				$backup = $this->temporary_file();
+				$mode = @fileperms($this->image_source);
+				if (!$backup || $mode === false || !@copy($this->image_source, $backup) ||
+					!@chmod($backup, $mode & 0777) || @filesize($backup) !== @filesize($this->image_source) ||
+					!@rename($tmp, $this->image_source))
+				{
+					return false;
+				}
+				$tmp = false;
+				$error = 'SQL_ERROR_OCCURRED';
 			}
-			$tmp = false;
-			$error = 'SQL_ERROR_OCCURRED';
+			// Creating the initial member record may reset DBAL error handling.
+			$db->sql_return_on_error(true);
 			try
 			{
 				$committed = @$db->sql_transaction('commit');
@@ -450,7 +481,10 @@ class file
 				}
 			}
 			$error = '';
-			$this->delete_cache($filename);
+			if ($rotate)
+			{
+				$this->delete_cache($filename);
+			}
 			return $size;
 		}
 		finally
@@ -766,28 +800,59 @@ class file
 		$this->watermarked = true;
 	}
 
-	/**
-	* Delete file from disc.
-	*
-	* @param	mixed		$files		String with filename or an array of filenames
-	*									Array-Format: $image_id => $filename
-	* @param	array		$locations	Array of valid url::path()s where the image should be deleted from
-	*/
-	public function delete($files, $locations = array('thumbnail', 'medium', 'upload'))
+	/** Enumerate the same files for the permission check and for removal after commit. */
+	private function deletion_paths($files, $locations)
 	{
-		if (!is_array($files))
+		foreach ((array) $files as $file)
 		{
-			$files = array(1 => $files);
-		}
-		// Let's delete watermarked
-		$this->delete_wm($files);
-		foreach ($files as $image_id => $file)
-		{
+			$watermarked = substr_replace($file, '_wm', strrpos($file, '.'), 0);
+			yield $this->url->path('upload') . $watermarked;
+			yield $this->url->path('medium') . $watermarked;
 			foreach ($locations as $location)
 			{
-				@unlink($this->url->path($location) . $file);
+				yield $this->url->path($location) . $file;
 			}
 		}
+	}
+
+	private function can_inspect_directory($directory)
+	{
+		return is_readable($directory) && (DIRECTORY_SEPARATOR === '\\' || is_executable($directory));
+	}
+
+	/** Check existing files while the album transaction can still be rolled back. */
+	public function can_delete($files)
+	{
+		clearstatcache();
+		foreach ($this->deletion_paths($files, array('thumbnail', 'medium', 'upload')) as $path)
+		{
+			$directory = dirname($path);
+			if (!$this->can_inspect_directory($directory))
+			{
+				return false;
+			}
+			if ((file_exists($path) || is_link($path)) && (is_dir($path) || !is_writable($directory)
+				|| (DIRECTORY_SEPARATOR === '\\' && !is_writable($path))))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Remove originals and cached variants. Missing previews are normal. */
+	public function delete($files, $locations = array('thumbnail', 'medium', 'upload'))
+	{
+		$failed = array();
+		clearstatcache();
+		foreach ($this->deletion_paths($files, $locations) as $path)
+		{
+			if (!@unlink($path) && (file_exists($path) || is_link($path) || !$this->can_inspect_directory(dirname($path))))
+			{
+				$failed[] = $path;
+			}
+		}
+		return $failed;
 	}
 
 	/**

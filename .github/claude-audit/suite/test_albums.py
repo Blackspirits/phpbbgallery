@@ -430,7 +430,7 @@ class AlbumTests(unittest.TestCase):
             f.sql('DELETE FROM g_gallery_users WHERE user_id=2')
             f.sql("""CREATE TRIGGER reject_member BEFORE INSERT ON g_gallery_users
                      BEGIN SELECT RAISE(FAIL,'insert failed'); END""")
-            for nested in ('no', 'yes'):
+            for nested in ('no', 'failure', 'yes'):
                 if nested == 'yes':
                     f.sql('DROP TRIGGER reject_member')
                 result = php(f.board, '-r', """
@@ -439,8 +439,9 @@ class AlbumTests(unittest.TestCase):
                     $phpEx = 'php';
                     require 'common.php';
                     $user->data['user_id'] = 2;
-                    if ($argv[3] === 'yes') { $db->sql_transaction('begin'); }
+                    if ($argv[3] !== 'no') { $db->sql_transaction('begin'); }
                     $phpbb_container->get('phpbbgallery.core.image')->lock_images(array((int) $argv[1]), (int) $argv[2]);
+                    if ($argv[3] === 'failure' && $db->get_transaction()) { exit('unexpected transaction'); }
                     if ($argv[3] === 'yes') {
                         if (!$db->get_transaction()) { exit('unexpected commit'); }
                         $db->sql_transaction('rollback');
@@ -452,3 +453,82 @@ class AlbumTests(unittest.TestCase):
                 self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_users WHERE user_id=2'), 0)
                 self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_log'), 0)
                 self.assertEqual((setting(f, 'num_images'), setting(f, 'num_comments')), ('0', '0'))
+
+    def test_concurrent_deletion_counts_a_photo_and_its_comments_once(self):
+        with fresh(self.template) as f, socket.socket() as gate, ThreadPoolExecutor(max_workers=1) as pool:
+            gate.bind(('127.0.0.1', 0))
+            gate.listen()
+            gate.settimeout(15)
+            album = f.album()
+            photo, target = f.photo(album, 'Target')
+            other, keep = f.photo(album, 'Keep')
+            f.sql("INSERT OR REPLACE INTO g_gallery_users(user_id,user_permissions,user_images) VALUES(2,'',2)")
+            f.config('num_images', 2)
+            f.config('num_comments', 6)
+            f.sql('UPDATE g_gallery_images SET image_comments=3')
+            for key in (photo, other):
+                for _ in range(3):
+                    f.sql("INSERT INTO g_gallery_comments(comment_image_id,comment_user_id,comment_username,comment) "
+                          "VALUES(?,2,'admin','text')", key)
+            f.purge()
+
+            def check(remaining):
+                self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), remaining)
+                self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_comments'), remaining * 3)
+                self.assertEqual(f.value('SELECT album_images FROM g_gallery_albums'), remaining)
+                self.assertEqual(int(setting(f, 'num_images')), remaining)
+                self.assertEqual(int(setting(f, 'num_comments')), remaining * 3)
+                self.assertEqual(f.value('SELECT user_images FROM g_gallery_users WHERE user_id=2'), remaining)
+                self.assertEqual(target.exists(), remaining == 2)
+                self.assertTrue(keep.exists())
+
+            # Let the second process delete after the first read its candidates.
+            # The first must then accept zero affected rows without decrementing.
+            driver = f.board / 'phpbb/db/driver/sqlite3.php'
+            source = driver.read_text()
+            marker = 'return @$query_id->finalize();'
+            self.assertEqual(source.count(marker), 1)
+            driver.write_text(source.replace(marker, """
+                $done = @$query_id->finalize();
+                if (!empty($GLOBALS['pause_delete']) &&
+                    str_contains($this->last_query_text, 'image_filename, image_status, image_user_id, image_comments')) {
+                    $socket = stream_socket_client('tcp://127.0.0.1:' . $GLOBALS['pause_delete']);
+                    stream_set_timeout($socket, 15);
+                    unset($GLOBALS['pause_delete']);
+                    fread($socket, 1);
+                    fclose($socket);
+                }
+                return $done;
+            """))
+
+            def delete(pause=False):
+                result = php(f.board, '-r', """
+                    define('IN_PHPBB', true);
+                    $phpbb_root_path = './';
+                    $phpEx = 'php';
+                    require 'common.php';
+                    $user->data['user_id'] = 2;
+                    $db->sql_return_on_error(true);
+                    $GLOBALS['pause_delete'] = (int) $argv[3];
+                    $phpbb_container->get('phpbbgallery.core.moderate')->delete_images([(int) $argv[1]], [], (int) $argv[2]);
+                    echo 'done';
+                """, str(photo), str(album), str(gate.getsockname()[1] if pause else 0), check=False)
+                self.assertTrue(result.stdout.endswith('done'), result.stdout[-800:])
+
+            for write in ('DELETE ON g_gallery_images', 'DELETE ON g_gallery_comments',
+                          'UPDATE OF user_images ON g_gallery_users', 'UPDATE OF config_value ON g_config '
+                          "WHEN OLD.config_name='phpbb_gallery_num_images'"):
+                with self.subTest(write=write):
+                    f.sql(f"CREATE TRIGGER reject_delete BEFORE {write} "
+                          "BEGIN SELECT RAISE(FAIL,'photo deletion failed'); END")
+                    delete()
+                    check(2)
+                    f.sql('DROP TRIGGER reject_delete')
+            first = pool.submit(delete, True)
+            channel, _ = gate.accept()
+            with channel:
+                delete()
+                check(1)
+                self.assertFalse(first.done())
+            first.result()
+            check(1)

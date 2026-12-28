@@ -32,6 +32,7 @@ $lang = array_merge($lang, array(
 	'SORT_USER_ID'							=> 'User ID',
 	'LOG_ALBUM_ADD'							=> '<strong>Создан новый альбом</strong><br />» %s',
 	'LOG_ALBUM_DEL_ALBUM'					=> '<strong>Удалён альбом</strong><br />» %s',
+	'LOG_ALBUM_FILE_DELETE_FAILED' => 'Не удалось удалить файл <strong>%s</strong> после удаления альбома.',
 	'LOG_ALBUM_DEL_ALBUMS'					=> '<strong>Удалён альбом и вложенные альбомы</strong><br />» %s',
 	'LOG_ALBUM_DEL_MOVE_ALBUMS'				=> '<strong>Удалён альбом, вложенные альбомы перемещены</strong> в %1$s<br />» %2$s',
 	'LOG_ALBUM_DEL_MOVE_IMAGES'				=> '<strong>Удалён альбом, фото перемещены </strong> в %1$s<br />» %2$s',

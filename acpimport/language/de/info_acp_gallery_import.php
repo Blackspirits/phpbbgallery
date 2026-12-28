@@ -43,6 +43,7 @@ $lang = array_merge($lang, [
 	'IMPORT_USERS_PEGA'				=> 'In das persönliche Album des Benutzers laden.',
 
 	'IMPORT_AMBIGUOUS_FILENAME'		=> 'Mehrere Dateien im Importverzeichnis haben den Namen „%s“. Lasse nur die gewünschte Datei dort, verschiebe die anderen in ein anderes Verzeichnis und lade diese Seite erneut.',
+	'IMPORT_RESUMED_COUNT'			=> 'Die bisherige Anzahl lässt sich aus dem alten Protokoll nicht ermitteln. Gezählt werden nur Bilder, die seit der Wiederaufnahme dieses Imports hinzugefügt wurden.',
 	'IMPORT_CHECK_STATUS'			=> 'Die Datenbank hat den Import nicht bestätigt. Lade diese Seite erneut, um den Stapel zu prüfen und den Import sicher fortzusetzen.',
 	'IMPORT_IN_PROGRESS'			=> 'Dieser Importstapel wird bereits verarbeitet.',
 	'MISSING_IMPORT_SCHEMA'			=> 'Das Import-Schema (%s) konnte nicht gefunden werden.',

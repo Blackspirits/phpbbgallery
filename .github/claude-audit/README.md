@@ -54,6 +54,15 @@ commit reply, a refused commit and a replacement file at an old path. Other
 cases exercise concurrent moderation, rollback during album deletion and
 rotation, quota changes between upload steps and EXIF cache recovery.
 
+The publication tests pause one of two PHP processes before the final write.
+The second request can take the last place in an album or publish the same
+photo. The suite also checks a quota of zero, pending moderation, rotation on
+retry, mixed ZIP uploads, and SQL errors in a batch. Pending uploads submitted
+for moderation reserve space. Unfinished forms do not reserve space. If an
+album limit is reduced, approving or locking a pending photo still requires
+room for it. The album deletion tests use separate readers to check the cache
+and simulate a permission change at commit time.
+
 The Linux CI job requires effective permission denials. Use an unprivileged
 account and set `GALLERY_REQUIRE_PERMISSIONS=1` to enforce this locally.
 The Windows job tests locking, replay and file moves on PHP 7.2, 7.3 and

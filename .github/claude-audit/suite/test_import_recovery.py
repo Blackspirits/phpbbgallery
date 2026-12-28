@@ -99,6 +99,46 @@ class RecoveryTest(unittest.TestCase):
         self.counts(1)
         self.assertEqual(f.value("SELECT COUNT(*) FROM g_config_text WHERE config_name LIKE 'phpbbgallery_import_%'"), 0)
 
+    def test_readable_checkpoint_with_committed_photo_can_be_replayed_safely(self):
+        f = self.f
+        path = f.inbox / 'photo.jpg'
+        image(path)
+        link, _ = queue(f, import_form(f), [path.name])
+        checkpoint, = f.inbox.glob('*.json')
+        initial = checkpoint.read_bytes()
+        module = f.board / 'ext/phpbbgallery/acpimport/acp/main_module.php'
+        source = module.read_text()
+        # Simulate both failed invalidations on this disposable board only.
+        module.write_text(source + """
+            function ftruncate($handle, $size) { return false; }
+            function unlink($path) {
+                return str_ends_with($path, '.json') ? false : \\unlink($path);
+            }
+        """)
+        with server(f.board, debug=True) as (base, logs):
+            other = Forum(f.board, base, logs)
+            self.addCleanup(other.db.close)
+            for cookie in f.cookies.cookiejar:
+                other.cookies.cookiejar.set_cookie(cookie)
+            other.visit(link)
+        self.counts(1)
+        self.assertFalse(path.exists())
+        self.assertEqual(checkpoint.read_bytes(), initial)
+        receipts = "SELECT COUNT(*) FROM g_config_text WHERE config_name LIKE 'phpbbgallery_import_%'"
+        self.assertEqual(f.value(receipts), 1)
+        saved = f.source / f.value('SELECT image_filename FROM g_gallery_images')
+        photo = saved.read_bytes()
+        image(path, 'blue')
+        replacement = path.read_bytes()
+        module.write_text(source)
+        f.visit(link)
+        self.counts(1)
+        self.assertFalse(checkpoint.exists())
+        self.assertEqual(f.value(receipts), 0)
+        self.assertEqual(path.read_bytes(), replacement)
+        self.assertEqual(saved.read_bytes(), photo)
+        self.assertIn('could not be found', f.visit(link).text_content())
+
     def test_resume_uses_existing_next_batch_and_preserves_a_replacement(self):
         f = self.f
         names = [f'photo{i}.jpg' for i in range(11)]
@@ -246,9 +286,8 @@ class RecoveryTest(unittest.TestCase):
         f.visit(link)
         self.counts(1)
 
-    def test_resume_legacy_batch_as_data(self):
+    def legacy_batch(self, names):
         f = self.f
-        names = ["Tom's & friends.jpg", 'café.jpg'] + [f'old{i}.jpg' for i in range(9)]
         for name in names:
             image(f.inbox / name)
         link, _ = queue(f, import_form(f), names)
@@ -259,9 +298,6 @@ class RecoveryTest(unittest.TestCase):
         progress.unlink()
         progress = f.inbox / (token + '.php')
         errors = f.inbox / (token + '_errors.php')
-        errors.write_text('Previous error <sample>\r\nThe file-type of “<strong>bad\nname.jpg</strong>“ does not match the mime-type (image/png).\r\n')
-        legacy_name = f.inbox / 'caf\udce9.jpg'
-        image(legacy_name)
         entries = ''.join("\t'" + name.replace("'", '{' + token + '}') + "',\n" for name in names)
         legacy = """<?php
 
@@ -286,6 +322,38 @@ $images = array(
 %s);
 
 ?>""" % (album, entries)
+        return link, progress, errors, legacy
+
+    def test_legacy_copy_error_after_mime_mismatch_reports_only_confirmed_imports(self):
+        # The 3.4.3 writer could log both messages for one file, or the copy
+        # could have failed on another file. Its random target provides no ID.
+        f = self.f
+        names = [f'old{i}.jpg' for i in range(11)]
+        link, progress, errors, legacy = self.legacy_batch(names)
+        progress.write_text(legacy)
+        errors.write_text('The file-type of “<strong>bad.jpg</strong>“ does not match the mime-type (image/png).\r\n'
+                          'Could not upload attachment to ./../files/phpbbgallery/core/source/' + 'a' * 32 + '.png.')
+        notice = 'only images imported since this batch resumed'
+        doc = f.visit(link)
+        self.assertIn(notice, doc.text_content())
+        self.assertIn('10 images imported', doc.text_content())
+        self.counts(10)
+        doc = f.visit(redirect(doc))
+        self.assertIn(notice, doc.text_content())
+        self.assertIn('11 images imported.', doc.text_content())
+        self.assertIn('bad.jpg', doc.text_content())
+        self.assertIn('Could not upload attachment', doc.text_content())
+        self.counts(11)
+        self.assertEqual(list(f.sql('SELECT image_name,image_time FROM g_gallery_images ORDER BY image_id')),
+                         [(f'Photo {n + 7}', 1700000000 + n) for n in range(10, 21)])
+
+    def test_resume_legacy_batch_as_data(self):
+        f = self.f
+        names = ["Tom's & friends.jpg", 'café.jpg'] + [f'old{i}.jpg' for i in range(9)]
+        link, progress, errors, legacy = self.legacy_batch(names)
+        errors.write_text('Previous error <sample>\r\nThe file-type of “<strong>bad\nname.jpg</strong>“ does not match the mime-type (image/png).\r\n')
+        legacy_name = f.inbox / 'caf\udce9.jpg'
+        image(legacy_name)
         # Reject anything outside the 3.4.3 writer's literal format.
         progress.write_text(legacy.replace('$album_id', 'exit; $album_id'))
         self.assertTrue(f.visit(link).xpath('//*[contains(@class,"errorbox")]'))

@@ -83,52 +83,15 @@ class phpbbgallery_alpha_test extends phpbbgallery_base
 		$this->login();
 		$this->admin_login();
 
+		// phpBB's setup calls install_ext(), which checks the translated ACP enable message.
+		$this->assertEquals(1, $this->get_state($ext), $ext);
 		$this->add_lang_ext($ext, $lang);
 		$crawler = self::request('GET', $path . '&sid=' . $this->sid);
 		$this->assertContainsLang($search, $crawler->text());
 
 		$this->logout();
 	}
-	// Stop core so we can test if all works with all add-ons off
-	public function toggle_data()
-	{
-		return array(
-			'core'	=> array('phpbbgallery/core'),
-			'exif'	=> array('phpbbgallery/exif'),
-			'acpcleanup'	=> array('phpbbgallery/acpcleanup'),
-			'acpimport'	=> array('phpbbgallery/acpimport'),
-		);
-	}
-	/**
-	* @dataProvider toggle_data
-	*/
-	public function toggle_core($ext)
-	{
-		$this->get_db();
-		if (strpos($this->db->get_sql_layer(), 'sqlite3') === 0)
-		{
-			$this->markTestSkipped('There seems to be issue with SQlite and travis about togling');
-		}
-		$this->login();
-		$this->admin_login();
-		$this->add_lang_ext('phpbbgallery/core', 'gallery');
-		$this->add_lang('common');
-		$this->add_lang('acp/extensions');
 
-		$crawler = self::request('GET', 'adm/index.php?i=acp_extensions&mode=main&action=disable_pre&ext_name=phpbbgallery%2Fcore&sid=' . $this->sid);
-		$form = $crawler->selectButton('disable')->form();
-		$crawler = self::submit($form);
-		$this->assertContainsLang('EXTENSION_DISABLE_SUCCESS', $crawler->filter('.successbox')->text());
-
-		$this->assertEquals(0, $this->get_state($ext));
-
-		$crawler = self::request('GET', 'adm/index.php?i=acp_extensions&mode=main&action=enable_pre&ext_name=phpbbgallery%2Fcore&sid=' . $this->sid);
-		$form = $crawler->selectButton('enable')->form();
-		$crawler = self::submit($form);
-		$this->assertContainsLang('EXTENSION_ENABLE_SUCCESS', $crawler->filter('.successbox')->text());
-
-		$this->assertEquals(1, $this->get_state($ext));
-	}
 	// Let's test basic functionality
 	public function test_basic_gallery_access()
 	{

@@ -93,10 +93,27 @@ class legacy_import
 			$errors = rtrim(str_replace("\r\n", "\n", $errors), "\n");
 			$messages = preg_replace('#<strong>.*?</strong>#s', '', $errors);
 			$batch['errors'] = $errors === '' ? array() : explode("\n", utf8_htmlspecialchars($errors));
-			$failed = $errors === '' ? 0 : min(1 + substr_count($messages, "\n"), $batch['done_images']);
-			$batch['done_images'] -= $failed;
-			$batch['num_offset'] += $failed;
-			$batch['start_time'] += $failed;
+			// A rejected MIME type did not prevent 3.4.3 from attempting a
+			// copy. Its next error only names a random destination, so it
+			// could belong to that same photo or to a different one. In that
+			// case count only confirmed successes since resuming the batch.
+			$offset = 0;
+			$previous_rejection = false;
+			foreach ($errors === '' ? array() : explode("\n", $messages) as $message)
+			{
+				$copy_error = preg_match('#[/\\\\][a-f0-9]{32}\b#', $message);
+				$offset++;
+				if (($previous_rejection && $copy_error) || $offset > $batch['done_images'])
+				{
+					$batch['resumed_count'] = true;
+					$offset = $batch['done_images'];
+					break;
+				}
+				$previous_rejection = !$copy_error;
+			}
+			$batch['done_images'] -= $offset;
+			$batch['num_offset'] += $offset;
+			$batch['start_time'] += $offset;
 		}
 		return $batch;
 	}

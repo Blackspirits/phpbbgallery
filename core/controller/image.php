@@ -978,6 +978,12 @@ class image
 
 			$rotate = $this->request->variable('rotate', array(0));
 			$rotate = (isset($rotate[0])) ? $rotate[0] : 0;
+			$move_to_personal = $this->request->variable('move_to_personal', 0);
+			// A legacy form can request both operations. The move may fail after the rotation commits.
+			if ($move_to_personal && $rotate && $this->gallery_config->get('allow_rotate'))
+			{
+				$errors[] = $this->language->lang('ROTATE_IMAGE_MOVE_SEPARATELY');
+			}
 			if (!$errors && $this->gallery_config->get('allow_rotate') && $rotate)
 			{
 				$image_tools = new \phpbbgallery\core\file\file($this->request, $this->url, $this->gallery_config, 2);
@@ -999,7 +1005,6 @@ class image
 				}
 			}
 
-			$move_to_personal = $this->request->variable('move_to_personal', 0);
 			$personal_album_id = 0;
 			// The form no longer offers this, so only a moderator who may move images can use it.
 			if (!$errors && $move_to_personal && $this->gallery_auth->acl_check('m_move', $album_id, $album_data['album_user_id']))

@@ -478,11 +478,16 @@ class manage
 				// We need to check for the contest_data
 				$row_contest = $this->gallery_contest->get_contest($album_data['album_id'], 'album');
 				$contest_data['contest_id'] = $row_contest['contest_id'];
-				if ($row_contest['contest_marked'] == (int) \phpbbgallery\core\block::NO_CONTEST
-					&& $contest_data['contest_start'] + $contest_data['contest_end'] > time())
+				if ($row_contest['contest_marked'] == (int) \phpbbgallery\core\block::NO_CONTEST)
 				{
-					$contest_data['contest_marked'] = (int) \phpbbgallery\core\block::IN_CONTEST;
-					$reset_marked_images = true;
+					// The podium stores the absolute closing time even if both dates are in the past.
+					$end = $contest_data['contest_start'] + $contest_data['contest_end'];
+					$reset_marked_images = $end != ($row_contest['contest_start'] + $row_contest['contest_end']);
+					if ($end > time())
+					{
+						$contest_data['contest_marked'] = (int) \phpbbgallery\core\block::IN_CONTEST;
+						$reset_marked_images = true;
+					}
 				}
 			}
 
@@ -712,6 +717,10 @@ class manage
 			{
 				return $errors;
 			}
+			if ($pending_files && !$this->gallery_image->can_delete_files($pending_files))
+			{
+				return array($this->language->lang('ALBUM_DELETE_FILES_DENIED'));
+			}
 			if (!$this->db->sql_transaction('commit'))
 			{
 				return array($this->language->lang('FORM_INVALID'));
@@ -724,9 +733,22 @@ class manage
 				$this->db->sql_transaction('rollback');
 			}
 		}
+		// Invalidate both caches after the new tree is visible to concurrent readers.
+		$this->gallery_cache->destroy_albums();
+		$this->gallery_cache->destroy('sql', $this->albums_table);
 		if ($pending_files)
 		{
-			$this->gallery_image->delete_files($pending_files);
+			$failed = $this->gallery_image->delete_files($pending_files);
+			if ($failed)
+			{
+				// Permissions and locks can change between the preflight and unlink.
+				foreach ($failed as $path)
+				{
+					$this->gallery_log->add_log('admin', 'file_delete_failed', 0, 0,
+						array('LOG_ALBUM_FILE_DELETE_FAILED', utf8_htmlspecialchars($path)));
+				}
+				return array('cleanup' => $this->language->lang('ALBUM_DELETE_FILES_REMAIN'));
+			}
 		}
 		return array();
 	}
@@ -947,7 +969,11 @@ class manage
 		$vars = array('from_id', 'to_id', 'sync');
 		extract($this->dispatcher->trigger_event('phpbbgallery.core.album.manage.move_album_content', compact($vars)));
 
-		$this->gallery_cache->destroy_albums();
+		// During album deletion the caller invalidates the tree after COMMIT.
+		if (!$this->db->get_transaction())
+		{
+			$this->gallery_cache->destroy_albums();
+		}
 
 		if ($sync)
 		{
@@ -1023,7 +1049,10 @@ class manage
 			$this->db->sql_query($sql);
 			$this->gallery_notification->delete_images($deleted_images);
 			$this->gallery_report->delete_images($deleted_images);
-			$this->gallery_image->delete_images($deleted_images, $filenames, true, is_array($pending_files));
+			if ($this->gallery_image->delete_images($deleted_images, $filenames, true, is_array($pending_files)) === false)
+			{
+				return array($this->language->lang('FORM_INVALID'));
+			}
 			if (is_array($pending_files))
 			{
 				$pending_files += $filenames;
@@ -1042,7 +1071,10 @@ class manage
 		$vars = array('album_id');
 		extract($this->dispatcher->trigger_event('phpbbgallery.core.album.manage.delete_album_content', compact($vars)));
 
-		$this->gallery_cache->destroy_albums();
+		if (!is_array($pending_files))
+		{
+			$this->gallery_cache->destroy_albums();
+		}
 
 		return array();
 	}

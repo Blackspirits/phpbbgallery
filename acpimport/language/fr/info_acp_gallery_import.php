@@ -43,6 +43,7 @@ $lang = array_merge($lang, [
 	'IMPORT_USERS_PEGA'				=> 'Charger pour les utilisateurs de la galerie personnelle.',
 
 	'IMPORT_AMBIGUOUS_FILENAME'		=> 'Plusieurs fichiers du dossier d’importation portent le nom « %s ». Déplacez les autres fichiers portant ce nom dans un autre dossier en ne gardant que celui à importer, puis rechargez cette page.',
+	'IMPORT_RESUMED_COUNT'			=> 'L’ancien journal ne permet pas de déterminer le total précédent. Seules les images importées depuis la reprise de ce lot sont comptées.',
 	'IMPORT_CHECK_STATUS'			=> 'La base de données n’a pas confirmé l’importation. Rechargez cette page pour vérifier le lot et reprendre l’importation en toute sécurité.',
 	'IMPORT_IN_PROGRESS'			=> 'Ce lot d’importation est déjà en cours de traitement.',
 	'MISSING_IMPORT_SCHEMA'			=> 'Le schéma d’importation spécifié (%s) n’a pas pu être trouvé.',

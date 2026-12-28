@@ -106,6 +106,20 @@ class core_rating_test extends core_base
 		$this->assertSame(array('RATING_STRINGS_USER', 2, 7.5, 8), $this->gallery_rating->get_image_rating(8));
 	}
 
+	public function test_closing_contest_reveals_result_without_a_personal_vote()
+	{
+		// Photo 2 has two votes averaging 1.5. Run the same closing service as the album page.
+		$this->db->sql_query('UPDATE phpbb_gallery_images SET image_album_id = 5, image_contest = 1 WHERE image_id = 2');
+		$contest = new \phpbbgallery\core\contest($this->db, $this->gallery_config, 'phpbb_gallery_images', 'phpbb_gallery_contests');
+		$contest->end(5, 1, 1700003600);
+		$this->assertEquals(2, $contest->get_contest(1)['contest_first']);
+
+		$this->user->expects($this->never())->method('format_date');
+		$this->gallery_rating->loader(2);
+		$this->assertSame(array('RATING_STRINGS', 2, 1.5), $this->gallery_rating->get_image_rating(0));
+		$this->assertSame(array('RATING_STRINGS_USER', 2, 1.5, 1), $this->gallery_rating->get_image_rating(1));
+	}
+
 	/*
 	 * Provide data for get get_user_rating
 	 */

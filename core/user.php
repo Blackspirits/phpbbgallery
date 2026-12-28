@@ -258,17 +258,24 @@ class user
 		{
 			$this->force_load();
 		}
+		$transaction = $this->db->get_transaction();
 		$suc = false;
 		if ($this->entry_exists || is_null($this->entry_exists))
 		{
 			$suc = $this->update_image_count($num);
+			// A DBAL error ends the transaction. Never retry a failed increment
+			// as an absolute assignment outside that transaction.
+			if ($transaction && !$this->db->get_transaction())
+			{
+				return false;
+			}
 			if ($suc === false)
 			{
 				$suc = $this->update(array('user_images' => max(0, $num)));
 			}
 		}
 
-		if ($suc === false && $num > 0)
+		if ($suc === false && $num > 0 && (!$transaction || $this->db->get_transaction()))
 		{
 			$suc = $this->insert(array('user_images' => $num));
 		}
@@ -348,10 +355,15 @@ class user
 
 		$this->db->sql_return_on_error(false);
 
+		if ($error)
+		{
+			$this->entry_exists = null;
+			return false;
+		}
 		$this->data = $sql_ary;
 		$this->entry_exists = true;
 
-		return ($error) ? false : true;
+		return true;
 	}
 
 	/**

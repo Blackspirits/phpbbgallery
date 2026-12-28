@@ -436,7 +436,7 @@ class upload
 	{
 		$this->file_count = (int) $this->array_id2row[$image_id];
 		// In the second HTTP request only loaded_files reflects the pending batch.
-		if ($this->file_limit && max($this->uploaded_files, $this->loaded_files) > $this->file_limit)
+		if (max($this->uploaded_files, $this->loaded_files) > $this->file_limit)
 		{
 			$this->new_error($this->language->lang('UPLOAD_ERROR', $this->image_data[$image_id]['image_name'], $this->language->lang('QUOTA_REACHED')));
 			return false;
@@ -512,25 +512,22 @@ class upload
 			$vars = array('additional_sql_data');
 			extract($this->phpbb_dispatcher->trigger_event('phpbbgallery.core.upload.update_image_nofilechange', compact($vars)));
 		}
-		else
+
+		$publish = function ($changes, &$error) use ($image_id, $image_data)
 		{
-			$size = $this->tools->save_rotation($this->db, $this->images_table, $image_id, $image_data['image_filename'], array_merge($sql_ary, $additional_sql_data), $write_error, true);
-			if ($size === false)
-			{
-				$this->new_error($this->language->lang($write_error, '', ''));
-				return false;
-			}
-			$this->image_data[$image_id]['filesize_upload'] = $size;
-			return true;
+			return $this->gallery_image->publish_upload($this->album_id, $image_id, $image_data['image_filename'], $changes, $error);
+		};
+		$size = $this->tools->save_image($this->db, $this->images_table, $image_id, $image_data['image_filename'],
+			array_merge($sql_ary, $additional_sql_data), $write_error, $changed, true, $publish);
+		if ($size === false)
+		{
+			$this->new_error($this->language->lang($write_error, '', ''));
+			return false;
 		}
-
-		$sql_ary = array_merge($sql_ary, $additional_sql_data);
-
-		$sql = 'UPDATE ' . $this->images_table. ' 
-			SET ' . $this->db->sql_build_array('UPDATE', $sql_ary) . '
-			WHERE image_id = ' . (int) $image_id;
-		$this->db->sql_query($sql);
-
+		if ($changed)
+		{
+			$this->image_data[$image_id]['filesize_upload'] = $size;
+		}
 		return true;
 	}
 
@@ -729,7 +726,7 @@ class upload
 
 		if ($images)
 		{
-			$this->gallery_image->delete_images($images, $filenames, false);
+			$this->gallery_image->delete_orphans($images, $filenames);
 		}
 	}
 

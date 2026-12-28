@@ -370,6 +370,79 @@ class album
 	}
 
 	/**
+	 * Serialize publication and moderation on the same album across DBAL drivers.
+	 * The caller must take this lock before its first read in the transaction.
+	 */
+	public function lock_image_count($album_id)
+	{
+		return $this->db->get_transaction() && $this->db->sql_query('UPDATE ' . $this->albums_table . '
+			SET album_images = album_images WHERE album_id = ' . (int) $album_id);
+	}
+
+	/** Pending photos reserve an upload slot, but approval consumes a visible slot. */
+	public function lock_publication_slots($album_id, $upload = false)
+	{
+		if (!$this->lock_image_count($album_id))
+		{
+			return false;
+		}
+
+		$result = $this->db->sql_query('SELECT album_user_id FROM ' . $this->albums_table . ' WHERE album_id = ' . (int) $album_id);
+		if (!$result)
+		{
+			return false;
+		}
+		$album = $this->db->sql_fetchrow($result);
+		$this->db->sql_freeresult($result);
+		if (!$album)
+		{
+			return false;
+		}
+
+		$limit = (int) $this->gallery_config->get('album_images');
+		$slots = PHP_INT_MAX;
+		$condition = 'image_album_id = ' . (int) $album_id . '
+			AND image_status <> ' . (int) $this->block->get_image_status_orphan();
+		if ($limit >= 0)
+		{
+			if (!$upload)
+			{
+				$condition .= ' AND image_status <> ' . (int) $this->block->get_image_status_unapproved();
+			}
+			$used = $this->count_slots($condition);
+			if ($used === false)
+			{
+				return false;
+			}
+			$slots = $limit - $used;
+		}
+
+		if ($upload && !$this->gallery_auth->acl_check('i_unlimited', $album_id, $album['album_user_id']))
+		{
+			$limit = (int) $this->gallery_auth->acl_check('i_count', $album_id, $album['album_user_id']);
+			$used = $this->count_slots($condition . ' AND image_user_id = ' . (int) $this->user->data['user_id']);
+			if ($used === false)
+			{
+				return false;
+			}
+			$slots = min($slots, $limit - $used);
+		}
+		return max(0, $slots);
+	}
+
+	private function count_slots($condition)
+	{
+		$result = $this->db->sql_query('SELECT COUNT(image_id) AS used_slots FROM ' . $this->images_table . ' WHERE ' . $condition);
+		if (!$result)
+		{
+			return false;
+		}
+		$count = (int) $this->db->sql_fetchfield('used_slots');
+		$this->db->sql_freeresult($result);
+		return $count;
+	}
+
+	/**
 	 * Update album information
 	 * Resets the following columns with the correct value:
 	 * - album_images, _real
