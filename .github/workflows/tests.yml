@@ -64,6 +64,11 @@ jobs:
                   ref: 10356c2c3be3804402c7616e18bb53d54c02f143
                   path: .phpbb
                   persist-credentials: false
+            - name: Check ZIP results in the quick upload widget
+              run: |
+                  npm install --prefix "$RUNNER_TEMP/quick-client" --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
+                  NODE_PATH="$RUNNER_TEMP/quick-client/node_modules" CHROME_BIN="$(command -v google-chrome)" \
+                      node .github/claude-audit/quick_upload_client.cjs .phpbb
             - name: Build the disposable forum
               run: |
                   context="$RUNNER_TEMP/board"

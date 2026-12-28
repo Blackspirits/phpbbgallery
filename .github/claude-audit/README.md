@@ -63,6 +63,13 @@ album limit is reduced, approving or locking a pending photo still requires
 room for it. The album deletion tests use separate readers to check the cache
 and simulate a permission change at commit time.
 
+The Linux job also renders two ZIP responses in headless Chrome with the
+bundled jQuery File Upload widget and phpBB's jQuery. This test runs offline
+after installing playwright-core. To run it locally with that Node module
+available, set CHROME_BIN to your Chrome or Chromium executable and run
+`node .github/claude-audit/quick_upload_client.cjs /path/to/phpbb` from the
+Gallery root. The optional second argument is an extracted Gallery archive.
+
 The Linux CI job requires effective permission denials. Use an unprivileged
 account and set `GALLERY_REQUIRE_PERMISSIONS=1` to enforce this locally.
 The Windows job tests locking, replay and file moves on PHP 7.2, 7.3 and

@@ -94,7 +94,15 @@
 			$('#outputTarget').removeClass('hidden');
 		});
 		$('#covverall').bind('fileuploaddone', function (e, data) {
-			//console.log(data);
+			// A ZIP has one upload row but can return several photos and errors.
+			// The upload widget replaces one context element per result, in order.
+			var files = data.result && data.result.files;
+			if (data.context && data.context.length && Array.isArray(files) && files.length > data.context.length) {
+				var extra = $.map(files.slice(data.context.length), function () {
+					return document.createElement('div');
+				});
+				data.context = data.context.add($(extra).insertAfter(data.context.last()));
+			}
 		});
 		$('#covverall').bind('fileuploadfail', function (e, data) {
 			console.log('Fail!');
