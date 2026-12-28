@@ -56,9 +56,39 @@ class PublicationTest(unittest.TestCase):
         self.assertEqual(f.value('SELECT SUM(user_images) FROM g_gallery_users WHERE user_id=2') or 0, n)
         self.assertEqual(int(f.value("SELECT config_value FROM g_config WHERE config_name='phpbb_gallery_num_images'")), n)
 
+    def test_zero_batch_limit_keeps_album_and_member_quotas(self):
+        f = self.f
+        f.config('num_uploads', 0)
+        f.config('album_images', -1)
+        f.purge()
+        self.assertEqual(f.upload(self.album, 'regular.jpg', jpeg()), (200, None))
+        _, rows = f.upload(self.album, 'quick.jpg', jpeg(), quick=True)
+        self.assertTrue(rows[0].get('url'))
+        self.check_totals(2)
+        edit = self.edit('pending')
+        for album, member in [(2, 4), (4, 2)]:
+            with self.subTest(album=album, member=member):
+                self.quota(album, member)
+                self.assertFalse(f.visit(self.path).xpath('//form[@id="postform"]'))
+                retry = f.submit(edit, submit='Submit')
+                self.assertIn('allowed to upload', retry.text_content())
+                edit = retry.get_element_by_id('postform')
+                self.check_totals(2)
+        self.quota(3, 3)
+        f.submit(edit, submit='Submit')
+        self.check_totals(3)
+
     def test_quota_retry_preserves_each_rotation_and_caption(self):
         f = self.f
-        form = self.edit('first', 'second')
+        # A two-colour photo distinguishes left and right even though
+        # either quarter-turn has the same width and height.
+        source = Image.new('RGB', (480, 320), 'red')
+        source.paste('blue', (240, 0, 480, 320))
+        data = io.BytesIO()
+        source.save(data, 'JPEG')
+        upload = f.visit(self.path).get_element_by_id('postform')
+        response = f.post_upload(upload, [(name + '.jpg', data.getvalue()) for name in ('first', 'second')])
+        form = html.fromstring(response.read(), base_url=response.geturl()).get_element_by_id('postform')
         fields = {'image_name[0]': 'One', 'image_name[1]': 'Two', 'message[0]': 'A',
                   'message[1]': 'B', 'rotate[0]': '90', 'rotate[1]': '270'}
         for album, member in ((1, 2), (0, 2), (2, 0)):
@@ -71,9 +101,12 @@ class PublicationTest(unittest.TestCase):
         self.quota(2, 2)
         f.submit(form, submit='Submit')
         self.check_totals(2)
-        for path, in f.sql('SELECT image_filename FROM g_gallery_images'):
+        for name, path in f.sql('SELECT image_name,image_filename FROM g_gallery_images'):
             with Image.open(f.source / path) as photo:
                 self.assertEqual(photo.size, (320, 480))
+                top, bottom = photo.getpixel((160, 80)), photo.getpixel((160, 400))
+                self.assertEqual((top[2] > top[0], bottom[2] > bottom[0]),
+                                 {'One': (True, False), 'Two': (False, True)}[name])
 
     def test_failed_plain_update_does_not_lose_the_first_credit(self):
         f = self.f
@@ -199,6 +232,59 @@ class PublicationTest(unittest.TestCase):
         self.check_totals(1)
         self.assertEqual(f.value('SELECT image_name FROM g_gallery_images'), 'Retry')
 
+    def test_removal_at_commit_preserves_bytes_or_withdraws_credit(self):
+        f = self.f
+        form = self.edit('late')
+        photo = f.source / f.value('SELECT image_filename FROM g_gallery_images')
+        original = photo.read_bytes()
+        files = set(f.source.iterdir())
+        # Stop just inside COMMIT after the last in-transaction file check.
+        # Python removes the file independently of the PHP web server.
+        driver = f.board / 'phpbb/db/driver/sqlite3.php'
+        source = driver.read_text()
+        marker = "return $this->dbo->exec('COMMIT');"
+        self.assertEqual(source.count(marker), 1)
+        driver.write_text(source.replace(marker, """
+            if (is_file('remove-photo') && $this->dbo->querySingle(
+                "SELECT COUNT(*) FROM g_gallery_images WHERE image_name='Ready' AND image_status=1")) {
+                touch('at-commit');
+                for ($i = 0; $i < 500 && is_file('remove-photo'); $i++) {
+                    usleep(10000);
+                    clearstatcache();
+                }
+            }
+        """ + marker))
+        flag, waiting = f.board / 'remove-photo', f.board / 'at-commit'
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            for blocked in (True, False):
+                flag.touch()
+                result = pool.submit(f.submit, form, **{'image_name[0]': 'Ready', 'submit': 'Submit'})
+                try:
+                    deadline = time.monotonic() + 15
+                    while not waiting.exists() and not result.done() and time.monotonic() < deadline:
+                        time.sleep(.01)
+                    self.assertTrue(waiting.exists())
+                    waiting.unlink()
+                    photo.unlink()
+                    if blocked:
+                        # A competing directory prevents exclusive creation on any platform.
+                        photo.mkdir()
+                finally:
+                    flag.unlink()
+                page = result.result(timeout=20)
+                self.assertEqual(set(f.source.iterdir()), files)
+                if blocked:
+                    self.assertTrue(photo.is_dir())
+                    self.assertNotIn('uploaded successfully', page.text_content())
+                    self.assertEqual(f.value('SELECT image_status FROM g_gallery_images'), 3)
+                    self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_watch'), 0)
+                    self.check_totals(0)
+                    photo.rmdir()
+                    photo.write_bytes(original)
+                    form = page.get_element_by_id('postform')
+        self.assertEqual(photo.read_bytes(), original)
+        self.check_totals(1)
+
     def test_missing_source_in_mixed_batch_only_publishes_surviving_photo(self):
         f = self.f
         edit = self.edit('lost', 'ready')
@@ -221,10 +307,13 @@ class PublicationTest(unittest.TestCase):
             data = io.BytesIO()
             with zipfile.ZipFile(data, 'w') as archive:
                 archive.writestr('landscape.jpg', jpeg())
-                archive.writestr('portrait.jpg', second)
+                archive.writestr('portrait.jpg' if second else 'portrait<b>.jpg', second)
             _, rows = f.upload(self.album, 'images.zip', data.getvalue(), quick=True)
-            self.assertEqual(len([row for row in rows if row.get('url')]), 1)
-            self.assertEqual(len([row for row in rows if row.get('error')]), 1)
+            # The server reports errors first, independent of entry order.
+            self.assertEqual([bool(row.get('error')) for row in rows], [True, False])
+            self.assertTrue(rows[1].get('url'))
+            if not second:
+                self.assertIn('portrait&lt;b&gt;.jpg', rows[0]['error'])
             self.assertFalse(f.value('SELECT COUNT(*) FROM g_gallery_images WHERE image_status=3'))
         self.check_totals(2)
 
@@ -244,14 +333,24 @@ class PublicationTest(unittest.TestCase):
         f = self.f
         f.sql("INSERT OR REPLACE INTO g_gallery_users (user_id,user_permissions,user_images) VALUES(2,'',0)")
         form = self.edit('photo')
-        f.sql("""CREATE TRIGGER refused BEFORE UPDATE OF user_images ON g_gallery_users
-                 BEGIN SELECT RAISE(ABORT, 'fixture'); END""")
-        doc = f.submit(form, **{'image_name[0]': 'Changed', 'submit': 'Submit'})
-        self.assertIn('SQL error', doc.text_content())
-        self.check_totals(0)
-        self.assertEqual(f.sql('SELECT image_status,image_name FROM g_gallery_images').fetchone(), (3, 'photo'))
-        f.sql('DROP TRIGGER refused')
-        f.submit(doc.get_element_by_id('postform'), submit='Submit')
+        for existing in (True, False):
+            with self.subTest(existing_member=existing):
+                if existing:
+                    failure = 'UPDATE OF user_images ON g_gallery_users'
+                else:
+                    # Inserting the first user row must preserve DBAL error handling
+                    # for the subsequent write to the global counter.
+                    f.sql('DELETE FROM g_gallery_users WHERE user_id=2')
+                    failure = "UPDATE OF config_value ON g_config WHEN OLD.config_name='phpbb_gallery_num_images'"
+                f.sql(f"CREATE TRIGGER refused BEFORE {failure} BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+                doc = f.submit(form, **{'image_name[0]': 'Changed', 'submit': 'Submit'})
+                f.sql('DROP TRIGGER refused')
+                self.assertEqual(f.status, 200)
+                self.assertIn('SQL error', doc.text_content())
+                self.check_totals(0)
+                self.assertEqual(f.sql('SELECT image_status,image_name FROM g_gallery_images').fetchone(), (3, 'photo'))
+                form = doc.get_element_by_id('postform')
+        f.submit(form, submit='Submit')
         self.check_totals(1)
 
     def test_moderation_rechecks_a_reduced_album_limit(self):

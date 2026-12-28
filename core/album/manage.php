@@ -721,14 +721,16 @@ class manage
 		}
 		finally
 		{
-			// A thrown exception may leave the transaction open. Retry once without
-			// losing the warning if the second rollback also throws.
+			// A thrown exception may leave the transaction open. Keep the original
+			// error if a second attempt confirms the rollback.
+			$unconfirmed = $this->db->get_transaction();
 			for ($attempt = 0; $attempt < 2 && $this->db->get_transaction(); $attempt++)
 			{
 				try
 				{
 					if ($this->db->sql_transaction('rollback'))
 					{
+						$unconfirmed = false;
 						break;
 					}
 				}
@@ -736,12 +738,12 @@ class manage
 				{
 					// Handle both a missing reply and an explicit refusal below.
 				}
-				if (!$attempt)
-				{
-					// The SQL connection itself may be unusable. Log independently of it.
-					error_log('Gallery rollback unconfirmed for album ' . (int) $album_id);
-					$errors = array('rollback' => $this->language->lang('ALBUM_ROLLBACK_UNCONFIRMED', (int) $album_id));
-				}
+			}
+			if ($unconfirmed)
+			{
+				// The SQL connection itself may be unusable. Log independently of it.
+				error_log('Gallery rollback unconfirmed for album ' . (int) $album_id);
+				$errors = array('rollback' => $this->language->lang('ALBUM_ROLLBACK_UNCONFIRMED', (int) $album_id));
 			}
 		}
 		if ($errors)

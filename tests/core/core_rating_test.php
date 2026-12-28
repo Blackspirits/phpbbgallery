@@ -108,11 +108,20 @@ class core_rating_test extends core_base
 
 	public function test_closing_contest_reveals_result_without_a_personal_vote()
 	{
-		// Photo 2 has two votes averaging 1.5. Run the same closing service as the album page.
-		$this->db->sql_query('UPDATE phpbb_gallery_images SET image_album_id = 5, image_contest = 1 WHERE image_id = 2');
+		// Derive the standings from votes, not the precomputed totals in the fixture.
+		$this->db->sql_query('UPDATE phpbb_gallery_images SET image_album_id = 5, image_contest = 1, image_status = 1
+			WHERE image_id IN (1, 2)');
+		$this->db->sql_query('UPDATE phpbb_gallery_rates SET rate_point = 1 WHERE rate_image_id = 1');
+		$this->db->sql_query('INSERT INTO phpbb_gallery_rates (rate_image_id, rate_user_id, rate_user_ip, rate_point)
+			VALUES (2, 2, \'localhost\', 1)');
+		$this->db->sql_query('INSERT INTO phpbb_gallery_rates (rate_image_id, rate_user_id, rate_user_ip, rate_point)
+			VALUES (2, 3, \'localhost\', 2)');
+		$this->gallery_rating->recalc_image_rating(array(1, 2));
 		$contest = new \phpbbgallery\core\contest($this->db, $this->gallery_config, 'phpbb_gallery_images', 'phpbb_gallery_contests');
 		$contest->end(5, 1, 1700003600);
-		$this->assertEquals(2, $contest->get_contest(1)['contest_first']);
+		$result = $contest->get_contest(1);
+		$this->assertEquals(2, $result['contest_first']);
+		$this->assertEquals(1, $result['contest_second']);
 
 		$this->user->expects($this->never())->method('format_date');
 		$this->gallery_rating->loader(2);

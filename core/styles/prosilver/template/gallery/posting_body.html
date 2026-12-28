@@ -57,7 +57,7 @@
 			<!-- IF not S_USER_LOGGED_IN -->
 			<dl>
 				<dt><label for="username">{L_USERNAME}{L_COLON}</label></dt>
-				<dd id="username"><input class="inputbox" type="text" tabindex="1" name="username" value="{USERNAME}" size="60" maxlength="32" /></dd>
+				<dd id="username"><input class="inputbox" type="text" tabindex="1" name="username" value="{GALLERY_UPLOAD_USERNAME}" size="60" maxlength="32" /></dd>
 			</dl>
 			<!-- ENDIF -->
 			<!-- IF S_COMMENTS_ENABLED -->
@@ -139,7 +139,7 @@
 			<!-- IF not S_USER_LOGGED_IN -->
 				<dl>
 					<dt><label for="username">{L_USERNAME}{L_COLON}</label></dt>
-					<dd id="username"><input class="inputbox" type="text" tabindex="1" name="username" value="{S_USERNAME}" size="60" maxlength="32" /></dd>
+					<dd id="username"><input class="inputbox" type="text" tabindex="1" name="username" <!-- IF S_UPLOAD_EDIT -->value="{GALLERY_UPLOAD_USERNAME}" readonly="readonly"<!-- ELSE -->value="{S_USERNAME}"<!-- ENDIF --> size="60" maxlength="32" /></dd>
 				</dl>
 			<!-- ENDIF -->
 			<!-- IF BBCODE_STATUS -->

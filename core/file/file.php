@@ -389,9 +389,10 @@ class file
 	/**
 	 * Use the same commit and recovery path with and without a staged rotation.
 	 * An upload supplies a writer that also reserves space and updates the counts.
+	 * Its recovery callback rechecks ownership under the album lock after COMMIT.
 	 * @return int|false File size if rotated, zero if unchanged, false on failure.
 	 */
-	public function save_image($db, $table, $image_id, $filename, $changes, &$error, $rotate, $pending, callable $publish = null)
+	public function save_image($db, $table, $image_id, $filename, $changes, &$error, $rotate, $pending, callable $publish = null, callable $recover = null)
 	{
 		$error = 'SQL_ERROR_OCCURRED';
 		if ($db->get_transaction())
@@ -410,7 +411,8 @@ class file
 			$changes['filesize_upload'] = $size;
 		}
 
-		$backup = false;
+		$backup = $source = false;
+		$published = false;
 		$db->sql_return_on_error(true);
 		try
 		{
@@ -458,14 +460,14 @@ class file
 				$tmp = false;
 				$error = 'SQL_ERROR_OCCURRED';
 			}
-			// Creating the initial member record may reset DBAL error handling.
-			$db->sql_return_on_error(true);
 			// Publication may have spent time updating counters after taking the album lock.
 			// Roll back the draft and its credits if the file disappeared during those writes.
 			if ($pending && $publish)
 			{
 				clearstatcache(true, $this->image_source);
-				if (!is_file($this->image_source) || !is_readable($this->image_source) || !@filesize($this->image_source))
+				// Pin the actual bytes across COMMIT without a second copy or hard link.
+				$source = is_file($this->image_source) ? @fopen($this->image_source, 'rb') : false;
+				if (!$source || empty(fstat($source)['size']))
 				{
 					$error = 'INVALID_IMAGE';
 					return false;
@@ -491,11 +493,31 @@ class file
 					return false;
 				}
 			}
-			$error = '';
+			$published = true;
 			if ($rotate)
 			{
 				$this->delete_cache($filename);
 			}
+			clearstatcache(true, $this->image_source);
+			if ($source && $recover && !is_file($this->image_source))
+			{
+				// A second request may already have edited, moved or removed this row.
+				$restore = function ($album_id) use ($db, $table, $where, $changes, $source)
+				{
+					$scope = $where . ' AND image_album_id = ' . (int) $album_id;
+					if (!$this->rotation_matches($db, $table, $scope, $changes))
+					{
+						return null;
+					}
+					return $this->restore_upload($source);
+				};
+				if ($recover($restore) === false)
+				{
+					$error = 'NO_WRITE_ACCESS';
+					return false;
+				}
+			}
+			$error = '';
 			return $size;
 		}
 		finally
@@ -505,11 +527,15 @@ class file
 				$db->sql_transaction('rollback');
 			}
 			$db->sql_return_on_error(false);
+			if ($source)
+			{
+				fclose($source);
+			}
 			if ($tmp)
 			{
 				$this->discard_staged_file($tmp);
 			}
-			if ($backup && !$tmp && $error)
+			if ($backup && !$tmp && !$published)
 			{
 				// Keep the backup if the filesystem also refuses the restoration.
 				if (!@rename($backup, $this->image_source))
@@ -523,6 +549,34 @@ class file
 			}
 			clearstatcache(true, $this->image_source);
 		}
+	}
+
+	/** Recreate only a missing publication. Never overwrite another writer's file. */
+	private function restore_upload($source)
+	{
+		$target = @fopen($this->image_source, 'xb');
+		if (!$target)
+		{
+			clearstatcache(true, $this->image_source);
+			return is_file($this->image_source) && @filesize($this->image_source) > 0;
+		}
+		$stat = fstat($source);
+		$created = fstat($target);
+		$ok = !empty($stat['size']) && @stream_copy_to_stream($source, $target) === $stat['size'] &&
+			@fflush($target) && @chmod($this->image_source, $stat['mode'] & 0777);
+		$ok = fclose($target) && $ok;
+		clearstatcache(true, $this->image_source);
+		$current = @stat($this->image_source);
+		if ($current && $created && $current['dev'] === $created['dev'] && $current['ino'] === $created['ino'])
+		{
+			if ($ok && $current['size'] === $stat['size'])
+			{
+				return true;
+			}
+			$this->discard_staged_file($this->image_source);
+			return false;
+		}
+		return is_file($this->image_source) && @filesize($this->image_source) > 0;
 	}
 
 	private function rotation_matches($db, $table, $where, $changes)

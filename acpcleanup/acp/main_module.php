@@ -29,7 +29,7 @@ class main_module
 
 		$submit = $request->is_set_post('submit');
 
-		if (($submit || $request->is_set_post('delete') || $request->is_set_post('prune')) && !check_form_key('acp_gallery'))
+		if (($submit || $request->is_set_post('delete') || $request->is_set_post('prune') || $request->is_set_post('check_mode')) && !check_form_key('acp_gallery'))
 		{
 			trigger_error($user->lang('FORM_INVALID') . adm_back_link($this->u_action), E_USER_WARNING);
 		}
@@ -301,6 +301,9 @@ class main_module
 		{
 			trigger_error($user->lang['CLEAN_SOURCE_UNAVAILABLE'] . adm_back_link($this->u_action), E_USER_WARNING);
 		}
+		// Old GET links can still preview the scan. Only a form submission
+		// with a valid token may persist changes to the missing-file flag.
+		$save_scan = $request->is_set_post('check_mode');
 		$changed_sources = array();
 		// Incomplete uploads are still being edited and cannot be cleaned here.
 		$sql_array = array(
@@ -322,11 +325,11 @@ class main_module
 			if ($check_mode === 'source')
 			{
 				$missing = (int) !file_exists($gallery_url->path('upload') . $row['image_filename']);
-				if ($missing != $row['image_filemissing'])
+				if ($save_scan && $missing != $row['image_filemissing'])
 				{
 					$changed_sources[$missing][] = (int) $row['image_id'];
-					$row['image_filemissing'] = $missing;
 				}
+				$row['image_filemissing'] = $missing;
 			}
 			if ($row['image_filemissing'])
 			{
@@ -461,7 +464,6 @@ class main_module
 			'ACP_GALLERY_TITLE'				=> $user->lang['ACP_GALLERY_CLEANUP'],
 			'ACP_GALLERY_TITLE_EXPLAIN'		=> $user->lang['ACP_GALLERY_CLEANUP_EXPLAIN'],
 			'ACP_IMPORT_INSTALLED'	=> $acp_import_installed,
-			'CHECK_SOURCE'			=> $this->u_action . '&amp;check_mode=source',
 			'CHECK_ENTRY'			=> $this->u_action . '&amp;check_mode=entry',
 
 			'U_FIND_USERNAME'		=> $gallery_url->append_sid('phpbb', 'memberlist', 'mode=searchuser&amp;form=acp_gallery&amp;field=prune_usernames'),

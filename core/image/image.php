@@ -186,10 +186,10 @@ class image
 	}
 
 	/** Do not prune an upload another request has just published. */
-	public function delete_orphans($images, $filenames = array())
+	public function delete_orphans($images, $filenames = array(), &$removed = null)
 	{
 		$scope = ' AND image_status = ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN;
-		return $this->remove_images($images, $filenames, false, false, $scope);
+		return $this->remove_images($images, $filenames, false, false, $scope, null, $removed);
 	}
 
 	/** Restrict both the removal and its dependent rows to the moderated album. */
@@ -531,8 +531,9 @@ class image
 	* @param	array	$image_id_ary	array with the image_ids which changed their status
 	* @param	bool	$add			are we adding or removing the images
 	* @param	bool	$readd			Count pending images instead of visible images.
+	* @param	bool	$return_on_error	The caller has enabled DBAL error returns.
 	*/
-	public function handle_counter($image_id_ary, $add, $readd = false)
+	public function handle_counter($image_id_ary, $add, $readd = false, $return_on_error = false)
 	{
 		if (empty($image_id_ary))
 		{
@@ -552,11 +553,11 @@ class image
 		$counts = $this->db->sql_fetchrowset($result);
 		$this->db->sql_freeresult($result);
 
-		$this->apply_counts($counts, $add);
+		$this->apply_counts($counts, $add, $return_on_error);
 	}
 
 	/** Apply per-author totals in stable order for both status changes and deletions. */
-	private function apply_counts($counts, $add)
+	private function apply_counts($counts, $add, $return_on_error = false)
 	{
 		$transaction = $this->db->get_transaction();
 		$num_images = $num_comments = 0;
@@ -574,7 +575,7 @@ class image
 			}
 			if ($add || $member->entry_exists !== false)
 			{
-				$member->update_images($add ? (int) $row['images'] : -(int) $row['images']);
+				$member->update_images($add ? (int) $row['images'] : -(int) $row['images'], $return_on_error);
 				// phpBB automatically rolls back the transaction on an insert error.
 				if ($transaction && !$this->db->get_transaction())
 				{
@@ -656,6 +657,43 @@ class image
 		return array_values(array_intersect($image_ids, $scoped_ids));
 	}
 
+	/** Recover a source lost during COMMIT under the same lock as publication and removal. */
+	public function recover_upload($album_id, $image_id, callable $restore)
+	{
+		if (!$this->db->sql_transaction('begin') || !$this->album->lock_image_count($album_id))
+		{
+			return false;
+		}
+		$restored = $restore($album_id);
+		if ($restored === null || !$this->db->get_transaction())
+		{
+			// A different request owns the row now. The caller rolls back the lock.
+			return false;
+		}
+		if ($restored)
+		{
+			return $this->db->sql_transaction('commit');
+		}
+
+		// If the disk also refused recovery, return to a draft without sending
+		// approval notifications or leaving an inaccessible photo credited.
+		$this->handle_counter(array($image_id), false, false, true);
+		$sql = 'UPDATE ' . $this->table_images . '
+			SET image_status = ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN . '
+			WHERE image_id = ' . (int) $image_id . '
+				AND image_album_id = ' . (int) $album_id;
+		if (!$this->db->get_transaction() || !$this->db->sql_query($sql) || $this->db->sql_affectedrows() != 1)
+		{
+			return false;
+		}
+		$this->album->update_info($album_id);
+		if ($this->db->get_transaction())
+		{
+			$this->db->sql_transaction('commit');
+		}
+		return false;
+	}
+
 	/** Claim a single pending upload and its credit under the album lock. */
 	public function publish_upload($album_id, $image_id, $filename, $changes, &$error)
 	{
@@ -708,7 +746,7 @@ class image
 		{
 			return false;
 		}
-		$this->handle_counter(array($image_id), true);
+		$this->handle_counter(array($image_id), true, false, true);
 		return $this->db->get_transaction();
 	}
 
@@ -804,7 +842,7 @@ class image
 
 			// Count the new status under the same transaction. Approved and locked
 			// photos are both visible, so switching between them costs no credits.
-			$this->handle_counter($counted, $status !== $pending, $status === $pending);
+			$this->handle_counter($counted, $status !== $pending, $status === $pending, $own_transaction);
 			if (!$this->db->get_transaction() || ($own_transaction && !$this->db->sql_transaction('commit')))
 			{
 				return null;

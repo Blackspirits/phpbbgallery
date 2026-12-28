@@ -184,6 +184,7 @@ class main_event_test extends \phpbb_database_test_case
 	public function user_profile_galleries_data()
 	{
 		return array(
+			'no gallery settings' => array(1, 1, false),
 			array(
 				3,
 				1
@@ -223,8 +224,11 @@ class main_event_test extends \phpbb_database_test_case
 	*
 	* @dataProvider user_profile_galleries_data
 	*/
-	public function test_user_profile_galleries($profile_mode, $profile_user_images)
+	public function test_user_profile_galleries($profile_mode, $profile_user_images, $has_settings = true)
 	{
+		$this->db->sql_query($has_settings
+			? 'UPDATE phpbb_gallery_users SET user_images = 7 WHERE user_id = 2'
+			: 'DELETE FROM phpbb_gallery_users WHERE user_id = 2');
 		$member = array('user_id' => 2);
 		$event_data = array('member');
 		$event = new \phpbb\event\data(compact($event_data));
@@ -242,7 +246,7 @@ class main_event_test extends \phpbb_database_test_case
 			->method('assign_vars')
 			->with(array(
 				'U_GALLERY_IMAGES_ALLOW'	=> true,
-				'U_GALLERY_IMAGES'	=> 0,
+				'U_GALLERY_IMAGES'	=> $has_settings ? 7 : 0,
 			));
 		$dispatcher = new \Symfony\Component\EventDispatcher\EventDispatcher();
 		$dispatcher->addListener('core.memberlist_view_profile', array($this->listener, 'user_profile_galleries'));

@@ -232,7 +232,19 @@ class RecoveryTest(unittest.TestCase):
             $stop = dirname(__DIR__, 3) . '/stop-receipt';
             if (is_file($stop) && str_starts_with($query, 'DELETE FROM g_config_text') &&
                 str_contains($query, 'phpbbgallery_import_') && !str_contains($query, 'pending:')) {
+                $timeout = file_get_contents($stop) === 'timeout';
                 unlink($stop);
+                if ($timeout) {
+                    register_shutdown_function(static function () use ($stop) {
+                        $error = error_get_last();
+                        if ($error && str_contains($error['message'], 'Maximum execution time')) {
+                            file_put_contents($stop . '.result', 'timed out');
+                        }
+                    });
+                    set_time_limit(1);
+                    $deadline = hrtime(true) + 10e9;
+                    while (hrtime(true) < $deadline) {}
+                }
                 exit('Stopped before receipt deletion');
             }
         """))
@@ -253,6 +265,21 @@ class RecoveryTest(unittest.TestCase):
         # A new arrival at a consumed path must not be deleted on recovery.
         replacement = f.inbox / names[1]
         image(replacement, 'blue')
+        if not final:
+            # Interrupt cleanup a second time, during recovery, this time
+            # with a real PHP execution timeout in a disposable process.
+            (f.board / 'stop-receipt').write_text('timeout')
+            with server(f.board, debug=True) as (base, logs):
+                other = Forum(f.board, base, logs)
+                self.addCleanup(other.db.close)
+                for cookie in f.cookies.cookiejar:
+                    other.cookies.cookiejar.set_cookie(cookie)
+                other.request(link).read()
+            self.assertEqual((f.board / 'stop-receipt.result').read_text(), 'timed out')
+            self.assertEqual(json.loads(f.value('SELECT config_value FROM g_config_text WHERE config_name=?', key)), receipt)
+            self.assertEqual(set(f.source.iterdir()), saved)
+            self.assertTrue(replacement.exists())
+            self.counts(9)
         doc = f.visit(link)
         self.assertEqual(f.status, 200)
         self.assertEqual(set(f.source.iterdir()), saved)

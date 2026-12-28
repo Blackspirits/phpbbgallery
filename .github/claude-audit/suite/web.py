@@ -242,8 +242,8 @@ def administration(f):
     for idx in range(4):
         if idx == 2:
             image(path)
-        doc = f.acp('acpcleanup', 'cleanup', '&check_mode=source')
-        form = doc.get_element_by_id('acp_gallery')
+        scan = f.acp('acpcleanup', 'cleanup').get_element_by_id('acp_gallery')
+        form = f.submit(scan, check_mode='source').get_element_by_id('acp_gallery')
         flag = f.value('SELECT image_filemissing FROM g_gallery_images WHERE image_id=?', key)
         scans.append(f'{flag}/{int(str(key) in choices(form, "source"))}')
     yield 'missing', f'Indicador na BD/presença na lista em duas pesquisas sem o ficheiro e duas após reposição {scans}.'

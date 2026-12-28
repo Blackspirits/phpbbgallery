@@ -77,5 +77,13 @@ class recount_visible_images extends migration
 
 		$this->config->set('phpbb_gallery_num_images', (int) $row['num_images']);
 		$this->config->set('phpbb_gallery_num_comments', (int) $row['num_comments']);
+
+		// A reader rebuilding the shared cache before a moderation transaction
+		// commits can otherwise retain the old totals. set() does not change
+		// is_dynamic on existing entries, so update both flags explicitly.
+		$sql = 'UPDATE ' . $this->table_prefix . 'config
+			SET is_dynamic = 1
+			WHERE ' . $this->db->sql_in_set('config_name', array('phpbb_gallery_num_images', 'phpbb_gallery_num_comments'));
+		$this->db->sql_query($sql);
 	}
 }

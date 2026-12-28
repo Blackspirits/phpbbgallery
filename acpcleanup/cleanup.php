@@ -311,7 +311,8 @@ class cleanup
 	{
 		$sql = 'SELECT image_id, image_album_id, image_filename, image_status
 			FROM ' . $this->images_table . '
-			WHERE ' . $where;
+			WHERE ' . $where . '
+			ORDER BY image_album_id, image_id';
 		$result = $this->db->sql_query($sql);
 		$albums = $orphans = array();
 		while ($row = $this->db->sql_fetchrow($result))
@@ -345,9 +346,15 @@ class cleanup
 		}
 		// Incomplete uploads are outside moderation. A concurrent publication
 		// must never be treated as an unfinished upload.
-		if ($orphans && (!$this->image->can_delete_files($orphans) || !$this->image->delete_orphans(array_keys($orphans), $orphans)))
+		if ($orphans)
 		{
-			return false;
+			if (!$this->image->can_delete_files($orphans))
+			{
+				return false;
+			}
+			$ok = $this->image->delete_orphans(array_keys($orphans), $orphans, $deleted);
+			$removed += $deleted;
+			return $ok;
 		}
 		return true;
 	}
@@ -478,13 +485,20 @@ class cleanup
 	 */
 	public function delete_pegas($unwanted_pegas, $obsolete_pegas)
 	{
+		// Photos and albums commit separately. Do not release files or roll
+		// back a transaction belonging to a caller.
+		if ($this->db->get_transaction())
+		{
+			return array('CLEAN_ENTRIES_FAILED');
+		}
 		// Albums selected as ownerless may have regained their owner since the scan.
 		$sql = 'SELECT album_id, album_user_id
 			FROM ' . $this->albums_table . '
 			WHERE album_user_id <> ' . (int) block::PUBLIC_ALBUM . '
 				AND (' . $this->db->sql_in_set('album_user_id', $unwanted_pegas, false, true) . '
 					OR (' . $this->db->sql_in_set('album_user_id', $obsolete_pegas, false, true) . '
-						AND album_user_id NOT IN (SELECT user_id FROM ' . USERS_TABLE . ')))';
+						AND album_user_id NOT IN (SELECT user_id FROM ' . USERS_TABLE . ')))
+			ORDER BY album_id';
 		$result = $this->db->sql_query($sql);
 		$delete_albums = $delete_pegas = array();
 		while ($row = $this->db->sql_fetchrow($result))
@@ -499,7 +513,9 @@ class cleanup
 		}
 
 		$where = $this->db->sql_in_set('image_album_id', $delete_albums);
-		if (!$this->delete_matching_images($where, $removed, false, true))
+		$ok = $this->delete_matching_images($where, $removed, false, true);
+		$this->log_deleted_images('clean_personals', $removed);
+		if (!$ok)
 		{
 			return array('CLEAN_ENTRIES_FAILED');
 		}
@@ -511,11 +527,33 @@ class cleanup
 		{
 			return array('CLEAN_NO_ACTION');
 		}
-		$this->notification->delete_albums($delete_albums);
-		$sql = 'DELETE FROM ' . $this->albums_table . '
-			WHERE ' . $this->db->sql_in_set('album_id', $delete_albums);
-		$this->db->sql_query($sql);
+		// Avoid claiming the removal of an album that another request deleted
+		// or that the database skipped. Keep partial trees and profiles intact.
+		$this->db->sql_return_on_error(true);
+		try
+		{
+			$sql = 'DELETE FROM ' . $this->albums_table . '
+				WHERE ' . $this->db->sql_in_set('album_id', $delete_albums);
+			if (!$this->db->sql_transaction('begin') || !$this->db->sql_query($sql) ||
+				$this->db->sql_affectedrows() != count($delete_albums) || !$this->db->sql_transaction('commit'))
+			{
+				return array('CLEAN_ENTRIES_FAILED');
+			}
+		}
+		finally
+		{
+			if ($this->db->get_transaction())
+			{
+				$this->db->sql_transaction('rollback');
+			}
+			$this->db->sql_return_on_error(false);
+		}
 
+		foreach ($delete_albums as $album_id)
+		{
+			$this->log->add_log('admin', 'clean_personals', 0, 0, array('LOG_ALBUM_DEL_ALBUM', '#' . $album_id));
+		}
+		$this->notification->delete_albums($delete_albums);
 		$this->gallery_user->update_users($delete_pegas, array('personal_album_id' => 0));
 		$sql = 'UPDATE ' . PROFILE_FIELDS_DATA_TABLE . "
 			SET pf_gallery_palbum = ''
@@ -558,15 +596,21 @@ class cleanup
 			}
 		}
 		$ok = $this->delete_matching_images(implode(' AND ', $where), $removed);
-		foreach ($removed as $image_id => $filename)
-		{
-			$this->log->add_log('admin', 'clean_prune', 0, 0, array('LOG_GALLERY_DELETED', '#' . $image_id));
-		}
+		$this->log_deleted_images('clean_prune', $removed);
 		if (!$ok)
 		{
 			return 'CLEAN_ENTRIES_FAILED';
 		}
 		return $removed ? 'CLEAN_PRUNE_DONE' : 'CLEAN_NO_ACTION';
+	}
+
+	/** Log confirmed removals even if a later album or file failed. */
+	private function log_deleted_images($action, $removed)
+	{
+		foreach ($removed as $image_id => $filename)
+		{
+			$this->log->add_log('admin', $action, 0, 0, array('LOG_GALLERY_DELETED', '#' . $image_id));
+		}
 	}
 
 	public function lang_prune_pattern($pattern)

@@ -51,7 +51,7 @@ jobs:
     gallery-regressions:
         name: Gallery integration tests (phpBB 3.3.19)
         runs-on: ubuntu-latest
-        timeout-minutes: 25
+        timeout-minutes: 40
         permissions:
             contents: read
         steps:
@@ -194,21 +194,7 @@ jobs:
               if: ${{ env.EPV != 0 }}
               working-directory: ./phpBB3
               shell: bash
-              run: |
-                  # EPV expects a root containing vendor/package. Its exit code only covers fatal errors.
-                  failed=0
-                  for module in core exif acpcleanup acpimport; do
-                      root="$RUNNER_TEMP/epv-$module"
-                      mkdir -p "$root/phpbbgallery"
-                      cp -R "phpBB/ext/phpbbgallery/$module" "$root/phpbbgallery/"
-                      if ! phpBB/vendor/bin/EPV.php run --dir="$root/" 2>&1 | tee "$root.log" ||
-                          ! grep -Eq 'PASSED: +Fatal: 0, Error: 0, Warning: 0, Notice: [0-9]+' "$root.log" ||
-                          grep -Eq 'Validation: FAILED|(Fatal|Error|Warning): +[1-9]' "$root.log"; then
-                          echo "::error::EPV failed for $module"
-                          failed=1
-                      fi
-                  done
-                  exit "$failed"
+              run: bash phpBB/ext/phpbbgallery/.github/claude-audit/validate_epv.sh
     # END Basic Checks Job
 
     # START MySQL and MariaDB Job

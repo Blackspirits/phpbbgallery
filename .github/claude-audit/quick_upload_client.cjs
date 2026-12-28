@@ -43,27 +43,30 @@ async function run(phpbb, gallery) {
         assert.equal(await rows.first().locator('.error').textContent(), 'empty.jpg');
         assert.equal(await rows.locator('.preview img').count(), 4);
         assert.deepEqual(await rows.locator('.name a').evaluateAll(links => links.map(a => a.hash)), ['#A', '#B', '#C', '#D']);
-        console.log('Quick upload rendered four linked photos and one error in the original ZIP order.');
+        console.log('Quick upload rendered four linked photos and one error in response order, even when requests finished out of order.');
         // A phpBB notice, an empty payload and an HTTP failure use different widget paths.
         const responses = [
             {json: {MESSAGE_TEXT: 'Album quota reached.<br />Please contact the administrator.', S_USER_NOTICE: true}},
             {json: {MESSAGE_TEXT: 'No more than <strong>1</strong> image.', S_USER_NOTICE: true}},
             {json: {MESSAGE_TEXT: 'Quota &amp; limits.<br><a href="/help">Help &lt;here&gt;</a>'}},
             {json: {files: []}},
-            {status: 503, body: 'Unavailable'}
+            {status: 503, body: 'Unavailable'},
+            {json: {files: [{error: 'Photo &lt;b&gt;A&lt;/b&gt;.jpg<br />&raquo; <strong>Invalid</strong>'}]}}
         ];
         const uploads = [];
+        const pending = [];
         await page.route(origin + '/upload', async route => {
             const req = route.request();
             uploads.push([req.method(), req.headers()['content-type'], req.postDataBuffer().toString()]);
+            pending.push(await rows.last().locator('.name').evaluate(node => [node.textContent, node.childElementCount]));
             await route.fulfill(responses[uploads.length - 1] || {status: 500});
         });
         const errors = [];
         for (let i = 0; i < responses.length; i++) {
-            await page.evaluate(n => {
-                const file = new File(['contents'], 'entry' + n + '.zip', {type: 'application/zip'});
+            await page.evaluate(name => {
+                const file = new File(['contents'], name, {type: 'application/zip'});
                 $('#covverall').fileupload('add', {files: [file]});
-            }, i);
+            }, i === 5 ? 'entry<b>5.zip' : 'entry' + i + '.zip');
             const error = rows.nth(5 + i).locator('.error');
             await error.waitFor({timeout: 5000});
             errors.push(await error.textContent());
@@ -73,7 +76,9 @@ async function run(phpbb, gallery) {
         uploads.forEach(([method, type, body], i) => {
             assert.equal(method, 'POST');
             assert.match(type, /^multipart\/form-data;/);
-            assert.ok(body.includes('filename="entry' + i + '.zip"'));
+            const name = i === 5 ? 'entry<b>5.zip' : 'entry' + i + '.zip';
+            assert.ok(body.includes('filename="' + name + '"'));
+            assert.deepEqual(pending[i], [name, 0]);
         });
         assert.deepEqual(errors.slice(0, 4), [
             'Album quota reached. Please contact the administrator.',
@@ -82,6 +87,7 @@ async function run(phpbb, gallery) {
             'No images found.'
         ]);
         assert.match(errors[4], /Service Unavailable|error/i);
+        assert.equal(errors[5], 'Photo <b>A</b>.jpg » Invalid');
         assert.equal(await rows.locator('.name a').count(), 4);
         console.log('Album and member quota notices displayed. Plain-text notices, empty result and failed XHR verified.');
     } finally {

@@ -73,12 +73,18 @@ class AlbumOperationsTest(unittest.TestCase):
                     self.assertFalse(signal.exists())
                     if mode == 'double-exception':
                         self.assertEqual(f.status, 503)
-                    self.assertIn('Could not confirm the database rollback', doc.text_content())
+                    warning = 'Could not confirm the database rollback'
+                    if mode == 'exception':
+                        # The second attempt did confirm the rollback.
+                        self.assertNotIn(warning, doc.text_content())
+                        self.assertIn('Check the file permissions', doc.text_content())
+                    else:
+                        self.assertIn(warning, doc.text_content())
                     self.assertNotIn('This album has been deleted successfully', doc.text_content())
                     self.assertEqual(f.value('SELECT image_album_id FROM g_gallery_images'), target)
                     self.assertEqual(path.read_bytes(), before)
             f.logs.seek(0)
-            self.assertEqual(f.logs.read().count(f'Gallery rollback unconfirmed for album {target}'.encode()), 4)
+            self.assertEqual(f.logs.read().count(f'Gallery rollback unconfirmed for album {target}'.encode()), 3)
 
     def test_denied_unlink_rolls_back_the_whole_tree(self):
         with fresh(self.template) as f:

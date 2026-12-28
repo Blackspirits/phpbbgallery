@@ -354,6 +354,7 @@ class upload
 					'S_ALLOWED_FILETYPES'	=> implode(', ', $process->get_allowed_types(true)),
 					'S_ALBUM_ACTION'		=>  $this->helper->route('phpbbgallery_core_album_upload', array('album_id' => $album_id)),
 					'S_UPLOAD'				=> true,
+					'GALLERY_UPLOAD_USERNAME' => $username ?? '',
 					'S_ALLOW_ROTATE'		=> ($this->gallery_config->get('allow_rotate') && function_exists('imagerotate')),
 					'S_UPLOAD_LIMIT'		=> $upload_files_limit,
 					'S_COMMENTS_ENABLED'	=> $can_choose_comments,
@@ -461,9 +462,6 @@ class upload
 					}
 					$error = $message;
 				}
-
-				// Offer only pending images again. Successful uploads must not be submitted twice.
-				$username = $this->request->variable('username', '', true);
 			}
 
 			$num_images = 0;
@@ -489,7 +487,8 @@ class upload
 				'S_UPLOAD_EDIT'		=> true,
 				'S_ALLOW_ROTATE'	=> $s_can_rotate,
 				'S_ALBUM_ACTION'		=>  $this->helper->route('phpbbgallery_core_album_upload', array('album_id' => $album_id)),
-				'S_USERNAME'		=> (!$this->user->data['is_registered']) ? $username : '',
+				// The first step already validated and stored the guest name. phpBB sets S_USERNAME itself.
+				'GALLERY_UPLOAD_USERNAME' => reset($process->image_data)['image_username'],
 				'NUM_IMAGES'		=> $num_images,
 				'COLOUR_ROWSPAN'	=> ($s_can_rotate) ? $num_images * 3 : $num_images * 2,
 
@@ -504,6 +503,11 @@ class upload
 	private function remaining_slots($album_id, $album_data, $retry = false)
 	{
 		$limit = (int) $this->gallery_config->get('num_uploads');
+		// Zero disables only the per-upload limit. Album and member quotas still apply.
+		if ($limit === 0)
+		{
+			$limit = PHP_INT_MAX;
+		}
 		$album_limit = (int) $this->gallery_config->get('album_images');
 		if ($album_limit >= 0)
 		{

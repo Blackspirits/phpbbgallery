@@ -159,6 +159,29 @@ class GalleryTests(unittest.TestCase):
         f.submit(doc.get_element_by_id('postform'), submit='Submit')
         self.assertEqual(f.sql('SELECT image_status,image_name FROM g_gallery_images').fetchone(), (1, 'Changed'))
 
+    def test_guest_name_survives_upload_and_retry(self):
+        f, album = self.forum()
+        f.sql('UPDATE g_gallery_permissions SET perm_group_id=1')
+        f.config('captcha_upload', 0)
+        f.purge()
+        author = 'Blue Moon'
+        form = f.visit(f'app.php/gallery/album/{album}/upload').get_element_by_id('postform')
+        form.fields['username'] = author
+        response = f.post_upload(form, [('guest.jpg', jpeg())])
+        edit = html.fromstring(response.read(), base_url=response.geturl()).get_element_by_id('postform')
+        self.assertEqual(edit.fields['username'], author)
+        self.assertTrue(edit.xpath('.//input[@name="username" and @readonly]'))
+        f.config('album_images', 0)
+        f.purge()
+        retry = f.submit(edit, username='Other', submit='Submit').get_element_by_id('postform')
+        self.assertEqual(retry.fields['username'], author)
+        query = 'SELECT image_status,image_user_id,image_username FROM g_gallery_images'
+        self.assertEqual(f.sql(query).fetchall(), [(3, 1, author)])
+        f.config('album_images', 1)
+        f.purge()
+        f.submit(retry, submit='Submit')
+        self.assertEqual(f.sql(query).fetchall(), [(1, 1, author)])
+
     def test_quota_changed_before_final_submission_preserves_each_caption(self):
         f, album = self.forum()
         f.config('num_uploads', 2)
@@ -322,6 +345,24 @@ class GalleryTests(unittest.TestCase):
         with Image.open(path) as result:
             self.assertEqual(result.size, (320, 480))
         self.assertEqual(set(f.source.iterdir()), files)
+        # Check the real recovery predicate against this committed row. An
+        # empty description, a missing column and SQL NULL are distinct.
+        result = lab.php(f.board, '-r', """
+            define('IN_PHPBB', true);
+            $phpbb_root_path = './';
+            $phpEx = 'php';
+            require 'common.php';
+            $service = $phpbb_container->get('phpbbgallery.core.file.tool');
+            $matches = new ReflectionMethod($service, 'rotation_matches');
+            $matches->setAccessible(true);
+            $where = 'image_id = ' . (int) $argv[1];
+            foreach ([['optional_caption', null], ['optional_caption', ''], ['image_desc', null],
+                      ['image_desc', ''], ['absent', null], ['absent', '']] as $test) {
+                $out[] = $matches->invoke($service, $db, 'g_gallery_images', $where, [$test[0] => $test[1]]);
+            }
+            echo json_encode($out);
+        """, str(f.value('SELECT image_id FROM g_gallery_images')))
+        self.assertEqual(json.loads(result.stdout), [True, False, False, True, False, False])
 
     def test_rotation_of_png_gif_and_webp(self):
         f, album = self.forum()
@@ -485,6 +526,7 @@ class GalleryTests(unittest.TestCase):
 
     def test_upload_window(self):
         f, album = self.forum(contest=True)
+        f.config('allow_zip', 1)
         f.login()
         route = f'app.php/gallery/album/{album}/upload'
 
@@ -496,12 +538,18 @@ class GalleryTests(unittest.TestCase):
         start(-60)
         form = f.visit(route).get_element_by_id('postform')
         before = set(f.source.rglob('*'))
-        for offset in (86400, -90000):
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, 'w') as bundle:
+            bundle.writestr('valid.jpg', jpeg())
+            bundle.writestr('empty.jpg', b'')
+        # Before the start, during voting and after the contest ends.
+        for offset in (86400, -90000, -200000):
             start(offset)
             self.assertFalse(f.visit(route).xpath('//form[@id="postform"]'))
-            for quick in (False, True):
-                with self.subTest(offset=offset, quick=quick):
-                    response = f.post_upload(form, [('outside.jpg', jpeg())], quick)
+            for quick, name, data in [(False, 'outside.jpg', jpeg()), (True, 'empty.jpg', b''),
+                                      (True, 'outside.jpg', jpeg()), (True, 'mixed.zip', archive.getvalue())]:
+                with self.subTest(offset=offset, quick=quick, name=name):
+                    response = f.post_upload(form, [(name, data)], quick)
                     # phpBB returns the denial page (or JSON notice) with HTTP 200.
                     self.assertEqual(response.status, 200)
                     self.assertEqual(response.geturl(), form.action)
@@ -590,9 +638,12 @@ class GalleryTests(unittest.TestCase):
         f, album = self.forum()
         f.login()
         data = jpeg(exif=True)
-        for suffix in ('jpg', 'jpeg'):
-            f.upload(album, 'lens.' + suffix, data)
+        for n, suffix in enumerate(('jpg', 'jpeg', 'JPG', 'JPEG'), 1):
+            self.assertEqual(f.upload(album, 'lens.' + suffix, data), (200, None))
+            self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), n)
             key = f.value('SELECT MAX(image_id) FROM g_gallery_images')
+            # Check the upload listener before a page view can populate the cache.
+            self.assertEqual(f.value('SELECT image_has_exif FROM g_gallery_images WHERE image_id=?', key), 3)
             for state in (0, 1):
                 with self.subTest(suffix=suffix, default=state):
                     f.sql('UPDATE g_gallery_users SET user_viewexif=? WHERE user_id=2', state)
@@ -601,6 +652,30 @@ class GalleryTests(unittest.TestCase):
                     self.assertIn('TestLens', block.text_content())
                     self.assertTrue(block.xpath('summary'))
                     self.assertEqual('open' in block.attrib, bool(state))
+
+        # phpBB normalises multipart extensions before the event. Also call the
+        # listener with the original uppercase extension and the uploaded bytes.
+        path = f.source / f.value('SELECT image_filename FROM g_gallery_images WHERE image_id=?', key)
+        result = lab.php(f.board, '-r', """
+            define('IN_PHPBB', true);
+            $phpbb_root_path = './';
+            $phpEx = 'php';
+            require 'common.php';
+            $listener = $phpbb_container->get('phpbbgallery.exif.listener');
+            $file = new class {
+                public function get($name) { return $this->$name; }
+                public $destination_file, $extension;
+            };
+            $file->destination_file = $argv[1];
+            foreach (['JPG', 'JPEG'] as $file->extension) {
+                $event = new ArrayObject(['file' => $file, 'additional_sql_data' => []]);
+                $listener->upload_prepare_file_before($event);
+                $data = $event['additional_sql_data'];
+                $models[] = json_decode($data['image_exif_data'], true)['IFD0']['Model'];
+            }
+            echo json_encode($models);
+        """, str(path))
+        self.assertEqual(json.loads(result.stdout), ['TestLens', 'TestLens'])
 
     def test_exif_cache_survives_resize_and_reads_legacy_metadata(self):
         f, album = self.forum()

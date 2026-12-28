@@ -79,6 +79,7 @@ class main_module
 			}
 
 			$album_id = $request->variable('album_id', 0);
+			$creating_album = false;
 			if ($request->is_set_post('users_pega'))
 			{
 				$image_user = clone $phpbb_container->get('phpbbgallery.core.user');
@@ -86,6 +87,13 @@ class main_module
 				$album_id = $image_user->get_data('personal_album_id');
 				if (!$album_id)
 				{
+					// The initial checkpoint can fail even in a writable directory.
+					// Commit the new album and its profile only once the file is complete.
+					$creating_album = !$db->get_transaction() && $db->sql_transaction('begin');
+					if (!$creating_album)
+					{
+						trigger_error($user->lang('IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
+					}
 					$album_id = $gallery_album->generate_personal_album($user_row['username'], $user_row['user_id'], $user_row['user_colour'], $image_user);
 				}
 			}
@@ -99,6 +107,10 @@ class main_module
 			$db->sql_freeresult($result);
 			if (!$album_row)
 			{
+				if ($creating_album)
+				{
+					$db->sql_transaction('rollback');
+				}
 				trigger_error('HACKING_ATTEMPT', E_USER_WARNING);
 			}
 
@@ -113,8 +125,16 @@ class main_module
 				'images'		=> array_values(array_unique($images)),
 				'errors'		=> array(),
 			));
-			if (!$import_schema)
+			if (!$import_schema || ($creating_album && !$this->commit_personal_album()))
 			{
+				if ($creating_album && $db->get_transaction())
+				{
+					$db->sql_transaction('rollback');
+				}
+				if ($import_schema)
+				{
+					@unlink($gallery_url->path('import') . $import_schema . '.json');
+				}
 				trigger_error($user->lang('IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
 			}
 
@@ -139,6 +159,26 @@ class main_module
 			'S_SELECT_IMPORT' 				=> $gallery_album->get_albumbox(false, 'album_id', false, false, false, (int) \phpbbgallery\core\block::PUBLIC_ALBUM, (int) \phpbbgallery\core\block::TYPE_UPLOAD),
 			'U_FIND_USERNAME'				=> $gallery_url->append_sid('phpbb', 'memberlist', 'mode=searchuser&amp;form=acp_gallery&amp;field=username&amp;select_single=true'),
 		));
+	}
+
+	/** Keep a failed COMMIT recoverable so the caller can discard the checkpoint. */
+	private function commit_personal_album()
+	{
+		global $db;
+
+		$db->sql_return_on_error(true);
+		try
+		{
+			return $db->get_transaction() && @$db->sql_transaction('commit');
+		}
+		catch (\Exception $e)
+		{
+			return false;
+		}
+		finally
+		{
+			$db->sql_return_on_error(false);
+		}
 	}
 
 	/** Never treat an offline directory as an empty list of originals. */
@@ -583,7 +623,7 @@ class main_module
 			{
 				$image_user = clone $phpbb_container->get('phpbbgallery.core.user');
 				$image_user->set_user_id($batch['user_id']);
-				if (!$image_user->update_images(count($prepared)) || !$db->get_transaction())
+				if (!$image_user->update_images(count($prepared), true) || !$db->get_transaction())
 				{
 					return false;
 				}

@@ -249,9 +249,10 @@ class user
 	 *    Example: 'SET key = key + x'
 	 *
 	 * @param $num
+	 * @param bool $return_on_error Whether the caller has enabled DBAL error returns.
 	 * @return bool
 	 */
-	public function update_images($num)
+	public function update_images($num, $return_on_error = false)
 	{
 		// Deleting a photo must not create Gallery settings for its author.
 		if ($num < 0)
@@ -277,7 +278,7 @@ class user
 
 		if ($suc === false && $num > 0 && (!$transaction || $this->db->get_transaction()))
 		{
-			$suc = $this->insert(array('user_images' => $num));
+			$suc = $this->insert(array('user_images' => $num), $return_on_error);
 		}
 
 		return $suc;
@@ -337,23 +338,35 @@ class user
 	 * Updates the users table with the new data.
 	 *
 	 * @param array $data Array of data we want to insert
+	 * @param bool $return_on_error Whether the caller has enabled DBAL error returns.
 	 * @return    bool            Returns true if the data was inserted successfully
 	 */
-	private function insert($data)
+	private function insert($data, $return_on_error = false)
 	{
 		$sql_ary = array_merge(self::get_default_values(), $this->validate_data($data), array(
 			'user_id'          => $this->user_id,
 			'user_last_update' => time(),
 		));
 
-		$this->db->sql_return_on_error(true);
-
 		$sql = 'INSERT INTO ' . $this->gallery_users_table . '
 			' . $this->db->sql_build_array('INSERT', $sql_ary);
-		$this->db->sql_query($sql);
-		$error = $this->db->get_sql_error_triggered();
-
-		$this->db->sql_return_on_error(false);
+		// DBAL has no getter for the error mode. Leave it under the caller's
+		// control throughout a moderated publication, including later writes.
+		if (!$return_on_error)
+		{
+			$this->db->sql_return_on_error(true);
+		}
+		try
+		{
+			$error = !$this->db->sql_query($sql);
+		}
+		finally
+		{
+			if (!$return_on_error)
+			{
+				$this->db->sql_return_on_error(false);
+			}
+		}
 
 		if ($error)
 		{

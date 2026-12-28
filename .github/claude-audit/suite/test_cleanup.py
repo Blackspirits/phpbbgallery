@@ -22,9 +22,14 @@ class CleanupTest(unittest.TestCase):
     def setUp(self):
         if self._testMethodName == 'test_replacement_without_hard_links_preserves_both_files':
             self.enterContext(patch.object(lab, 'PHP', [*lab.PHP, '-d', 'disable_functions=link']))
-        self.f = self.enterContext(fresh(self.template, debug=True))
-        with (self.f.board.parent / 'debug.php').open('a') as debug:
-            debug.write("\nif (is_file(__DIR__ . '/race.php')) require __DIR__ . '/race.php';")
+        debug = self._testMethodName not in (
+            'test_move_rechecks_files_in_production',
+            'test_three_empty_personal_galleries_keep_the_previous_owner',
+        )
+        self.f = self.enterContext(fresh(self.template, debug=debug))
+        if debug:
+            with (self.f.board.parent / 'debug.php').open('a') as helper:
+                helper.write("\nif (is_file(__DIR__ . '/race.php')) require __DIR__ . '/race.php';")
         self.album = self.f.album()
         self.f.role(self.album)
         self.f.login(acp=True)
@@ -38,6 +43,11 @@ class CleanupTest(unittest.TestCase):
         self.assertEqual(self.f.status, 200)
         self.assertTrue(doc.xpath('//input[@name="confirm"]'))
         return doc
+
+    def admin_logs(self, action):
+        rows = self.f.sql("""SELECT description FROM g_gallery_log
+                             WHERE log_type='admin' AND log_action=? ORDER BY log_id""", action)
+        return [json.loads(row[0]) for row in rows]
 
     def test_move_preserves_changed_sources_and_frees_the_import_name(self):
         f = self.f
@@ -190,6 +200,12 @@ class CleanupTest(unittest.TestCase):
         self.assertFalse(any((f.inbox / name).exists() for name in names))
 
     def test_move_rechecks_files_and_never_replaces_destination(self):
+        self.check_partial_move_and_delete()
+
+    def test_move_rechecks_files_in_production(self):
+        self.check_partial_move_and_delete()
+
+    def check_partial_move_and_delete(self):
         f = self.f
         names = ['férias & sol.jpg', 'taken.jpg', 'directory.jpg', 'registered.jpg']
         for name in names:
@@ -210,6 +226,17 @@ class CleanupTest(unittest.TestCase):
         self.assertEqual((f.inbox / 'taken.jpg').read_bytes(), existing)
         for name in names[1:]:
             self.assertTrue((f.source / name).is_file())
+
+        self.assertEqual(self.admin_logs('clean_deletefiles'), [['LOG_CLEANUP_DELETE_FILES', 1]])
+
+        # A partial deletion also counts only the files removed by this confirmation.
+        doc = self.request_delete(self.form('entry'), **{'entry[]': names[1:3]})
+        (f.source / 'directory.jpg').unlink()
+        result = confirm(f, doc)
+        self.assertTrue(result.xpath('//*[contains(@class,"errorbox")]'))
+        self.assertFalse((f.source / 'taken.jpg').exists())
+        self.assertEqual((f.inbox / 'taken.jpg').read_bytes(), existing)
+        self.assertEqual(self.admin_logs('clean_deletefiles'), [['LOG_CLEANUP_DELETE_FILES', 1]] * 2)
 
     def test_unreadable_source_stays_in_place(self):
         f = self.f
@@ -241,14 +268,24 @@ class CleanupTest(unittest.TestCase):
         back.unlink()
         form = self.form('source')
         self.assertEqual(set(choices(form, 'source')), {str(lost), str(restored)})
+        flags = 'SELECT image_id,image_filemissing FROM g_gallery_images ORDER BY image_id'
+        self.assertEqual(f.sql(flags).fetchall(), [(lost, 0), (restored, 0)])
+        self.assertTrue(form.xpath('.//button[@name="check_mode" and @value="source"]'))
+        invalid = f.submit(form, check_mode='source', form_token='invalid')
+        self.assertIn('submitted form was invalid', invalid.text_content())
+        self.assertEqual(f.sql(flags).fetchall(), [(lost, 0), (restored, 0)])
+        form = f.submit(self.form(), check_mode='source').get_element_by_id('acp_gallery')
+        self.assertEqual(f.sql(flags).fetchall(), [(lost, 1), (restored, 1)])
         doc = self.request_delete(form, **{'source[]': [lost, restored]})
         image(back)
         confirm(f, doc)
         self.assertEqual(f.status, 200)
         self.assertTrue(back.exists())
         self.assertEqual(choices(self.form('source'), 'source'), [])
-        self.assertEqual(f.sql('SELECT image_id,image_filemissing FROM g_gallery_images').fetchall(),
-                         [(restored, 0)])
+        self.assertEqual(f.sql(flags).fetchall(), [(restored, 1)])
+        form = f.submit(self.form(), check_mode='source').get_element_by_id('acp_gallery')
+        self.assertEqual(choices(form, 'source'), [])
+        self.assertEqual(f.sql(flags).fetchall(), [(restored, 0)])
 
     def test_overlapping_author_and_source_selections_are_not_errors(self):
         f = self.f
@@ -313,7 +350,7 @@ class CleanupTest(unittest.TestCase):
         pending, path = f.photo(self.album, 'In progress', 999, 'Former', status=3)
         missing.unlink()
         path.unlink()
-        form = self.form('source')
+        form = f.submit(self.form(), check_mode='source').get_element_by_id('acp_gallery')
         self.assertEqual(f.status, 200)
         self.assertEqual(choices(form, 'source'), [str(visible)])
         self.assertEqual(choices(form, 'author'), [str(visible)])
@@ -357,7 +394,7 @@ class CleanupTest(unittest.TestCase):
         confirm(f, doc)
         self.assertEqual(f.status, 200)
         self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images WHERE image_id=?', key), 1)
-        f.acp('acpcleanup', 'cleanup', '&check_mode=source')
+        f.submit(self.form(), check_mode='source')
         self.assertEqual(f.status, 200)
         self.assertEqual(f.value('SELECT image_filemissing FROM g_gallery_images WHERE image_id=?', other), 0)
 
@@ -500,6 +537,62 @@ class CleanupTest(unittest.TestCase):
                 f.sql('DELETE FROM g_gallery_images WHERE image_id=?', other_id)
                 other_file.unlink(missing_ok=True)
 
+    def test_three_empty_personal_galleries_keep_the_previous_owner(self):
+        f = self.f
+        albums = []
+        for user in (4, 3, 2):
+            album = f.album('Owner' + str(user))
+            albums.append(album)
+            f.sql('UPDATE g_gallery_albums SET album_user_id=? WHERE album_id=?', user, album)
+        f.config('num_pegas', 3)
+        f.config('newest_pega_album_id', albums[-1])
+        f.purge()
+        doc = self.request_delete(self.form(), **{'personal_bad[]': [2]})
+        result = confirm(f, doc)
+        self.assertFalse(result.xpath('//*[contains(@class,"errorbox")]'))
+        self.assertEqual(f.sql('SELECT album_id FROM g_gallery_albums WHERE album_user_id>0 ORDER BY album_id').fetchall(),
+                         [(albums[0],), (albums[1],)])
+        for name, value in [('num_pegas', 2), ('newest_pega_album_id', albums[1]), ('newest_pega_user_id', 3)]:
+            self.assertEqual(int(f.value('SELECT config_value FROM g_config WHERE config_name=?', 'phpbb_gallery_' + name)), value)
+        self.assertEqual(self.admin_logs('clean_personals'), [['LOG_ALBUM_DEL_ALBUM', '#' + str(albums[-1])]])
+
+    def test_partial_personal_deletion_logs_only_committed_rows(self):
+        f = self.f
+        first = f.album('First')
+        last = f.album('Second')
+        f.sql('UPDATE g_gallery_albums SET album_user_id=2 WHERE album_id IN (?,?)', first, last)
+        f.sql('UPDATE g_gallery_albums SET parent_id=? WHERE album_id=?', first, last)
+        one, old = f.photo(first, 'Removed')
+        two, other = f.photo(last, 'Blocked')
+        f.sql(f"""CREATE TRIGGER reject_second BEFORE DELETE ON g_gallery_images
+                  WHEN OLD.image_id={two} BEGIN SELECT RAISE(ABORT,'denied'); END""")
+        doc = self.request_delete(self.form(), **{'personal_bad[]': [2]})
+        result = confirm(f, doc)
+        self.assertTrue(result.xpath('//*[contains(@class,"errorbox")]'))
+        self.assertFalse(old.exists())
+        self.assertTrue(other.is_file())
+        self.assertEqual(f.sql('SELECT image_id FROM g_gallery_images').fetchall(), [(two,)])
+        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_albums WHERE album_user_id=2'), 2)
+        self.assertEqual(self.admin_logs('clean_personals'), [['LOG_GALLERY_DELETED', '#' + str(one)]])
+        f.sql('DROP TRIGGER reject_second')
+        # A skipped album row must leave the set intact, without false log entries.
+        f.sql(f"""CREATE TRIGGER skip_album BEFORE DELETE ON g_gallery_albums
+                  WHEN OLD.album_id={last} BEGIN SELECT RAISE(IGNORE); END""")
+        doc = self.request_delete(self.form(), **{'personal_bad[]': [2]})
+        result = confirm(f, doc)
+        self.assertTrue(result.xpath('//*[contains(@class,"errorbox")]'))
+        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_albums WHERE album_user_id=2'), 2)
+        self.assertEqual(self.admin_logs('clean_personals'), [
+            ['LOG_GALLERY_DELETED', '#' + str(one)], ['LOG_GALLERY_DELETED', '#' + str(two)],
+        ])
+        f.sql('DROP TRIGGER skip_album')
+        doc = self.request_delete(self.form(), **{'personal_bad[]': [2]})
+        confirm(f, doc)
+        self.assertEqual(self.admin_logs('clean_personals'), [
+            ['LOG_GALLERY_DELETED', '#' + str(one)], ['LOG_GALLERY_DELETED', '#' + str(two)],
+            ['LOG_ALBUM_DEL_ALBUM', '#' + str(first)], ['LOG_ALBUM_DEL_ALBUM', '#' + str(last)],
+        ])
+
     def test_personal_deletion_clears_profile_and_uses_previous_owner(self):
         f = self.f
         previous = f.album('Previous')
@@ -511,8 +604,8 @@ class CleanupTest(unittest.TestCase):
               VALUES(2,'',?)""", current)
         f.config('num_pegas', 2)
         f.config('newest_pega_album_id', current)
-        _, path = f.photo(current, 'Published')
-        _, unfinished = f.photo(current, 'Unfinished', status=3)
+        key, path = f.photo(current, 'Published')
+        draft, unfinished = f.photo(current, 'Unfinished', status=3)
         f.purge()
         # A concurrent reader can publish the old tree after the ACP has
         # invalidated it. Replay that write from a separate phpBB process.
@@ -540,6 +633,10 @@ class CleanupTest(unittest.TestCase):
         self.assertEqual(f.status, 200)
         self.assertEqual(visible(True), {self.album, previous})
         self.assertFalse(path.exists() or unfinished.exists())
+        self.assertEqual(self.admin_logs('clean_personals'), [
+            ['LOG_GALLERY_DELETED', '#' + str(key)], ['LOG_GALLERY_DELETED', '#' + str(draft)],
+            ['LOG_ALBUM_DEL_ALBUM', '#' + str(current)],
+        ])
         self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 0)
         self.assertEqual(f.value('SELECT personal_album_id FROM g_gallery_users WHERE user_id=2'), 0)
         self.assertEqual(f.value('SELECT pf_gallery_palbum FROM g_profile_fields_data WHERE user_id=2'), '')

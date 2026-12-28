@@ -79,7 +79,9 @@ class ReviewFollowupTest(unittest.TestCase):
 
     def test_duplicate_subscription_titles_have_distinct_accessible_names(self):
         with fresh(self.template) as f:
-            album = f.album('City')
+            # Keep album and photo IDs different to detect swapped link targets.
+            f.album('Other')
+            album = f.album('City', left=3, right=4)
             f.role(album)
             f.sql('INSERT INTO g_gallery_watch (album_id,user_id) VALUES(?,2)', album)
             ids = []
@@ -88,6 +90,16 @@ class ReviewFollowupTest(unittest.TestCase):
                 ids.append(key)
                 f.sql('INSERT INTO g_gallery_watch (image_id,user_id) VALUES(?,2)', key)
             f.sql("UPDATE g_gallery_images SET image_name='Sunset'")
+            f.sql("UPDATE g_gallery_albums SET album_last_image_id=?,album_last_image_name='Sunset' "
+                  "WHERE album_id=?", ids[0], album)
+            # Expose the optional U_IMAGE variables as a custom style would. Keep
+            # the default links intact so their actual destinations are checked too.
+            style = f.board / 'ext/phpbbgallery/core/styles/prosilver/template/gallery/ucp_gallery.html'
+            template = style.read_text()
+            for row in ('album_row', 'image_row'):
+                label = 'aria-label="{' + row + '.CHECKBOX_LABEL}"'
+                template = template.replace(label, label + ' data-image="{' + row + '.U_IMAGE}"')
+            style.write_text(template)
             f.login()
             page = f.visit('ucp.php?i=-phpbbgallery-core-ucp-main_module&mode=manage_subscriptions')
             self.assertEqual(f.status, 200)
@@ -95,6 +107,17 @@ class ReviewFollowupTest(unittest.TestCase):
                 boxes = page.xpath(f'//input[@type="checkbox" and @name="{field}_id_ary[]"]')
                 self.assertEqual([(b.get('value'), b.get('aria-label')) for b in boxes],
                                  [(str(key), f'{title} (#{key})') for key in values])
+                for box, key in zip(boxes, values):
+                    links = box.xpath('ancestor::li[1]//a/@href')
+                    self.assertTrue(any(link.split('?')[0].endswith(f'/gallery/album/{album}') for link in links), links)
+                    image_id = ids[0] if field == 'album' else key
+                    self.assertTrue(box.get('data-image', '').endswith(f'/image/{image_id}/medium'))
+                    image_links = [link for link in links if '/gallery/image/' in link]
+                    self.assertTrue(image_links)
+                    for link in image_links:
+                        self.assertTrue(link.split('?')[0].endswith(f'/gallery/image/{image_id}'), link)
+                    self.assertIn('Sunset', f.visit(image_links[0]).text_content())
+                    self.assertEqual(f.status, 200)
 
     def test_rejected_rotation_can_be_retried_after_restoring_write_access(self):
         with fresh(self.template) as f:
@@ -184,6 +207,26 @@ class ReviewFollowupTest(unittest.TestCase):
                         first.read_bytes(), second.read_bytes())
 
             before = snapshot()
+            # Interrupt both rollback attempts after the first deletes. The UCP
+            # must stop before phpBB's normal footer commits the open transaction.
+            driver = f.board / 'phpbb/db/driver/sqlite3.php'
+            source = driver.read_text()
+            marker = "return @$this->dbo->exec('ROLLBACK');"
+            self.assertEqual(source.count(marker), 1)
+            f.sql(f"""CREATE TRIGGER skip_child BEFORE DELETE ON g_gallery_albums
+                      WHEN OLD.album_id={child} BEGIN SELECT RAISE(IGNORE); END""")
+            try:
+                page = f.visit(link)
+                driver.write_text(source.replace(marker, r"throw new \RuntimeException('Rollback interrupted');"))
+                doc = confirm(f, page)
+            finally:
+                driver.write_text(source)
+                f.sql('DROP TRIGGER skip_child')
+            self.assertEqual(f.status, 503)
+            self.assertIn('Could not confirm the database rollback', doc.text_content())
+            f.logs.seek(0)
+            self.assertEqual(f.logs.read().count(f'Gallery rollback unconfirmed for album {album}'.encode()), 1)
+            self.assertEqual(snapshot(), before)
             # Neither a skipped photo nor a skipped child album can leave a partial deletion.
             for table, field, key in [('images', 'image_id', photo), ('albums', 'album_id', child)]:
                 with self.subTest(skipped=table):
@@ -256,3 +299,19 @@ class ReviewFollowupTest(unittest.TestCase):
                 self.assertEqual(f.status, 200)
                 links = doc.xpath('//a[@class="forumtitle" and contains(@href,"gallery/users")]')
                 self.assertEqual([link.text_content() for link in links], ['Total personal galleries: 4'] if allowed else [])
+
+    def test_upload_date_label_in_album_and_search(self):
+        with fresh(self.template) as f:
+            album = f.album()
+            f.role(album)
+            f.photo(album, 'City')
+            f.config('album_display', 254)
+            f.config('search_display', 45)
+            f.login()
+            for route in (f'app.php/gallery/album/{album}', 'app.php/gallery/search/recent'):
+                with self.subTest(route=route):
+                    page = f.visit(route)
+                    self.assertEqual(f.status, 200)
+                    label, = page.xpath('//span[@class="sr-only" and text()="Uploaded on:"]')
+                    self.assertTrue(label.tail.strip())
+                    self.assertEqual(label.getprevious().get('aria-hidden'), 'true')

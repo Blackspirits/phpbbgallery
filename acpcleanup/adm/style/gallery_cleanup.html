@@ -10,7 +10,7 @@
 		<legend>{L_MANAGE_CRASHED_IMAGES}</legend>
 		<dl>
 			<dt><label<!-- IF .sourcerow --> for="source"<!-- ENDIF -->>{L_MISSING_SOURCE}{L_COLON}</label>
-				<br /><span><a href="{CHECK_SOURCE}">{L_CHECK}</a></span></dt>
+				<br /><button class="button2" type="submit" name="check_mode" value="source">{L_CHECK}</button></dt>
 			<dd><!-- IF not .sourcerow -->
 				{L_CHECK_SOURCE_EXPLAIN}
 			<!-- ELSE -->

@@ -526,8 +526,12 @@ class upload
 		{
 			return $this->gallery_image->publish_upload($this->album_id, $image_id, $image_data['image_filename'], $changes, $error);
 		};
+		$recover = function ($restore) use ($image_id)
+		{
+			return $this->gallery_image->recover_upload($this->album_id, $image_id, $restore);
+		};
 		$size = $this->tools->save_image($this->db, $this->images_table, $image_id, $image_data['image_filename'],
-			array_merge($sql_ary, $additional_sql_data), $write_error, $changed, true, $publish);
+			array_merge($sql_ary, $additional_sql_data), $write_error, $changed, true, $publish, $recover);
 		if ($size === false)
 		{
 			$message = $this->language->lang($write_error, '', '');

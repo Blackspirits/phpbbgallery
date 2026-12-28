@@ -911,6 +911,7 @@ class moderate
 			$image_id_ary = array($image_id);
 			$changed = $this->image->unapprove_images($image_id_ary, $album_data['album_id']);
 			$this->check_status_result($changed);
+			$this->album->update_info($album_data['album_id']);
 			// To DO - add notification
 			$message = $this->language->lang('WAITING_UNAPPROVED_IMAGE', $changed);
 			meta_refresh($meta_refresh_time, $image_backlink);

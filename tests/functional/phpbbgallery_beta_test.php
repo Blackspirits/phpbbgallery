@@ -2387,21 +2387,36 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 			}
 		}
 
-		foreach (array(0, 1) as $enabled)
+		$original = null;
+		try
 		{
-			$crawler = self::request('GET', 'adm/index.php?i=-phpbbgallery-core-acp-config_module&mode=main&sid=' . $this->sid);
-			$form = $crawler->selectButton('submit')->form();
-			$form->setValues(array('config[rrc_gindex_pegas]' => $enabled));
-			$crawler = self::submit($form);
-			$this->assertContainsLang('GALLERY_CONFIG_UPDATED', $crawler->text());
-
-			foreach (array('recent', 'random') as $search)
+			foreach (array(0, 1) as $enabled)
 			{
-				$crawler = self::request('GET', 'app.php/gallery/search/' . $search);
-				foreach ($names as $name)
+				$crawler = self::request('GET', 'adm/index.php?i=-phpbbgallery-core-acp-config_module&mode=main&sid=' . $this->sid);
+				$form = $crawler->selectButton('submit')->form();
+				if ($original === null)
 				{
-					$this->assertSame((bool) $enabled, strpos($crawler->text(), $name) !== false, $search . ' ' . $name);
+					$original = (int) $form['config[rrc_gindex_pegas]']->getValue();
 				}
+				$form->setValues(array('config[rrc_gindex_pegas]' => $enabled));
+				$crawler = self::submit($form);
+				$this->assertContainsLang('GALLERY_CONFIG_UPDATED', $crawler->text());
+
+				foreach (array('recent', 'random') as $search)
+				{
+					$crawler = self::request('GET', 'app.php/gallery/search/' . $search);
+					foreach ($names as $name)
+					{
+						$this->assertSame((bool) $enabled, strpos($crawler->text(), $name) !== false, $search . ' ' . $name);
+					}
+				}
+			}
+		}
+		finally
+		{
+			if ($original !== null)
+			{
+				$this->set_option('rrc_gindex_pegas', $original);
 			}
 		}
 		$this->logout();

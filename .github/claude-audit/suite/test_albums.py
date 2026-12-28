@@ -161,17 +161,25 @@ class AlbumTests(unittest.TestCase):
         with fresh(self.template) as f:
             now = int(time.time())
             album = new_contest(f, now - 300000)
-            winner, _ = f.photo(album, 'Winner', 3, 'Artist')
+            # The ineligible entries have both the lowest IDs and the highest ratings.
             for status in (0, 3):
                 f.photo(album, f'Hidden{status}', status=status)
-            f.sql('UPDATE g_gallery_images SET image_contest=1,image_rate_avg=700,image_rate_points=7,image_rates=1')
+            runner_up, _ = f.photo(album, 'Second')
+            third, _ = f.photo(album, 'Third')
+            winner, _ = f.photo(album, 'Winner', 3, 'Artist')
+            f.sql('UPDATE g_gallery_images SET image_contest=1,image_rate_avg=1000,image_rate_points=10,image_rates=1')
+            f.sql('UPDATE g_gallery_images SET image_rate_avg=500,image_rate_points=5 WHERE image_status=1')
+            f.sql('UPDATE g_gallery_images SET image_rate_avg=700,image_rate_points=7 WHERE image_id=?', winner)
             f.config('album_display', 254)
             f.config('allow_rates', 1)
             f.login(acp=True)
             doc = f.visit(f'app.php/gallery/album/{album}')
             self.assertIn('7', doc.xpath('//a[contains(@href,"#rating")]/text()'))
             podium = 'SELECT contest_marked,contest_first,contest_second,contest_third FROM g_gallery_contests'
-            self.assertEqual(f.sql(podium).fetchone(), (0, winner, 0, 0))
+            self.assertEqual(f.sql(podium).fetchone(), (0, winner, runner_up, third))
+            self.assertEqual(list(f.sql('SELECT image_id,image_contest_rank FROM g_gallery_images '
+                                        'WHERE image_contest_rank>0 ORDER BY image_contest_rank')),
+                             [(winner, 1), (runner_up, 2), (third, 3)])
             f.submit(album_form(f, 'edit', album), update='Submit',
                      contest_end=time.strftime('%Y-%m-%d %H:%M', time.gmtime(now + 86400)))
             self.assertEqual(f.sql(podium).fetchone(), (1, 0, 0, 0))
@@ -211,16 +219,31 @@ class AlbumTests(unittest.TestCase):
         with fresh(self.template) as f:
             album = new_contest(f, int(time.time()) - 300000)
             other = f.album('Archive', left=3, right=4)
-            key, path = f.photo(album)
+            f.role(other)
+            f.sql('UPDATE g_gallery_roles SET m_move=1')
+            key, path = f.photo(album, 'Winner')
+            runner, second = f.photo(album, 'Runner')
+            original = path.read_bytes()
             f.login(acp=True)
             f.visit(f'app.php/gallery/album/{album}')
             self.assertEqual(int(setting(f, 'contests_ended')), 1)
+            podium = 'SELECT contest_first,contest_second,contest_third FROM g_gallery_contests'
+            self.assertEqual(f.sql(podium).fetchone(), (key, runner, 0))
+            confirm(f, f.visit(f'app.php/gallery/moderate/image/{key}/move', {'moving_target': other}))
+            self.assertEqual(f.status, 200)
+            self.assertEqual(path.read_bytes(), original)
+            photo = """SELECT image_album_id,image_contest,image_contest_rank,image_contest_end
+                       FROM g_gallery_images WHERE image_id=?"""
+            self.assertEqual(f.sql(photo, key).fetchone(), (other, 0, 0, 0))
+            self.assertEqual(f.sql(podium).fetchone(), (runner, 0, 0))
+            self.assertEqual(f.value('SELECT image_contest_rank FROM g_gallery_images WHERE image_id=?', runner), 1)
+            self.assertEqual(dict(f.sql('SELECT album_id,album_images FROM g_gallery_albums')), {album: 1, other: 1})
+            self.assertEqual(f.value("SELECT image FROM g_gallery_log WHERE log_action='move'"), key)
             f.submit(album_form(f, 'delete', album), action_images='move', images_to_id=other, update='Submit')
             self.assertEqual(f.status, 200)
-            self.assertTrue(path.is_file())
-            row = f.sql("""SELECT image_id,image_album_id,image_contest,image_contest_rank,image_contest_end
-                        FROM g_gallery_images""").fetchone()
-            self.assertEqual(row, (key, other, 0, 0, 0))
+            self.assertTrue(path.is_file() and second.is_file())
+            self.assertEqual(f.sql(photo, runner).fetchone(), (other, 0, 0, 0))
+            self.assertEqual(f.sql(photo, key).fetchone(), (other, 0, 0, 0))
             self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_contests'), 0)
             self.assertEqual(int(setting(f, 'contests_ended')), 0)
 
@@ -266,10 +289,22 @@ class AlbumTests(unittest.TestCase):
             f.sql('UPDATE g_gallery_images SET filesize_upload=20 WHERE image_id=1')
             doc = f.visit(resume)
             self.assertEqual(f.value(repaired, size), 499)
-            doc = f.visit(next_page(doc))
+            last = next_page(doc)
+            doc = f.visit(last)
             self.assertEqual(f.status, 200)
             self.assertTrue(doc.xpath('//form[@id="action_stats_form"]'))
             self.assertEqual(f.value(repaired, size), 500)
+            # Another request deletes the high-water ID. Replaying the two
+            # signed links must terminate on both a full batch and an empty one.
+            f.sql('DELETE FROM g_gallery_images WHERE image_id=501')
+            path.unlink()
+            f.sql('UPDATE g_gallery_images SET filesize_upload=17 WHERE image_id=251')
+            for url in (resume, last):
+                doc = f.visit(url)
+                self.assertEqual(f.status, 200)
+                self.assertFalse(doc.xpath('//meta[@http-equiv="refresh"]'))
+                self.assertTrue(doc.xpath('//form[@id="action_stats_form"]'))
+                self.assertEqual(f.value(repaired, size), 499)
             self.assertEqual(f.value('SELECT filesize_upload FROM g_gallery_images WHERE image_id=1'), 20)
             self.assertEqual(f.value('SELECT filesize_upload FROM g_gallery_images WHERE image_id=?', later), 0)
 
@@ -290,8 +325,14 @@ class AlbumTests(unittest.TestCase):
                      VALUES(2,'',1,1)""")
             f.config('num_images', 1)
             f.config('num_comments', 2)
+            counters = "config_name IN ('phpbb_gallery_num_images', 'phpbb_gallery_num_comments')"
+            f.sql(f'UPDATE g_config SET is_dynamic=0 WHERE {counters}')
             php(f.board, 'bin/phpbbcli.php', 'extension:enable', '-n', 'phpbbgallery/core')
-            self.assertEqual(f.value("SELECT COUNT(*) FROM sqlite_master WHERE name='g_gallery_images_uid'"), 1)
+            self.assertEqual(f.value(f'SELECT SUM(is_dynamic) FROM g_config WHERE {counters}'), 2)
+            self.assertEqual(f.value("SELECT COUNT(*) FROM sqlite_master WHERE type='index' "
+                                     "AND tbl_name='g_gallery_images' AND name='g_gallery_images_uid'"), 1)
+            self.assertEqual([row[2] for row in f.sql('PRAGMA index_info(g_gallery_images_uid)')],
+                             ['image_user_id'])
             credits = 'SELECT user_images,watch_own FROM g_gallery_users WHERE user_id=?'
             self.assertEqual(f.sql(credits, 2).fetchone(), (2, 1))
             self.assertEqual(f.value(credits, 3), 1)
@@ -414,6 +455,52 @@ class AlbumTests(unittest.TestCase):
                     self.assertEqual(int(setting(f, 'num_images')), expected)
                     self.assertEqual(int(setting(f, 'num_comments')), expected * 3)
                     self.assertEqual(f.value('SELECT user_images FROM g_gallery_users WHERE user_id=2'), expected)
+
+    def test_shared_cache_cannot_keep_precommit_counts(self):
+        with fresh(self.template) as f, socket.socket() as gate, ThreadPoolExecutor(max_workers=1) as pool:
+            gate.bind(('127.0.0.1', 0))
+            gate.listen()
+            gate.settimeout(15)
+            album = f.album()
+            photo, _ = f.photo(album, status=0)
+            f.sql('UPDATE g_gallery_images SET image_comments=3')
+            f.purge()
+            start = """
+                define('IN_PHPBB', true);
+                $phpbb_root_path = './';
+                $phpEx = 'php';
+                require 'common.php';
+                $user->data['user_id'] = 2;
+            """
+
+            def totals():
+                return php(f.board, '-r', start + """
+                    $cache->unload();
+                    echo $config['phpbb_gallery_num_images'], '/', $config['phpbb_gallery_num_comments'];
+                """).stdout.strip()
+
+            # A second reader can rebuild the shared cache while the caller
+            # still holds the transaction that changed the totals.
+            self.assertEqual(totals(), '0/0')
+            writer = pool.submit(php, f.board, '-r', start + """
+                $db->sql_transaction('begin');
+                $image = $phpbb_container->get('phpbbgallery.core.image');
+                $changed = $image->approve_images([(int) $argv[1]], (int) $argv[2]);
+                $cache->save();
+                $socket = stream_socket_client('tcp://127.0.0.1:' . $argv[3]);
+                stream_set_timeout($socket, 15);
+                fread($socket, 1);
+                fclose($socket);
+                $db->sql_transaction('commit');
+                echo $changed;
+            """, str(photo), str(album), str(gate.getsockname()[1]))
+            channel, _ = gate.accept()
+            with channel:
+                self.assertEqual(totals(), '0/0')
+                self.assertFalse(writer.done())
+            self.assertEqual(writer.result().stdout.strip(), '1')
+            self.assertEqual((setting(f, 'num_images'), setting(f, 'num_comments')), ('1', '3'))
+            self.assertEqual(totals(), '1/3')
 
     def test_stats_repair_preserves_unavailable_directories(self):
         with fresh(self.template) as f:
@@ -544,6 +631,11 @@ class AlbumTests(unittest.TestCase):
             check(1)
 
     def test_two_confirmed_disapprovals_log_and_report_one_deletion(self):
+        for action in ('disapprove', 'delete'):
+            with self.subTest(action=action):
+                self.check_concurrent_removal(action)
+
+    def check_concurrent_removal(self, action):
         with fresh(self.template) as f, socket.socket() as gate, ThreadPoolExecutor(max_workers=1) as pool:
             gate.bind(('127.0.0.1', 0))
             gate.listen()
@@ -551,7 +643,12 @@ class AlbumTests(unittest.TestCase):
             album = f.album()
             f.role(album)
             f.sql('UPDATE g_gallery_roles SET m_status=1,m_delete=1')
-            photo, path = f.photo(album, 'Target', status=0)
+            if action == 'delete':
+                photo, path = f.photo(album, 'Target', 3, 'Artist')
+                f.sql("INSERT OR REPLACE INTO g_gallery_users(user_id,user_permissions,user_images) VALUES(3,'',1)")
+                f.config('num_images', 1)
+            else:
+                photo, path = f.photo(album, 'Target', status=0)
             f.login()
             # Pause the first confirmed request before the transactional removal.
             driver = f.board / 'phpbb/db/driver/sqlite3.php'
@@ -571,7 +668,9 @@ class AlbumTests(unittest.TestCase):
                 return $done;
             """))
 
-            def reject(browser):
+            def remove(browser):
+                if action == 'delete':
+                    return confirm(browser, browser.visit(f'app.php/gallery/image/{photo}/delete')).text_content()
                 doc = browser.visit(f'app.php/gallery/moderate/album/{album}/approve',
                                     {f'approval[{album}][]': photo, 'action[disapprove]': '1'})
                 return confirm(browser, doc).text_content()
@@ -582,15 +681,21 @@ class AlbumTests(unittest.TestCase):
                 for cookie in f.cookies.cookiejar:
                     other.cookies.cookiejar.set_cookie(cookie)
                 (f.board / 'pause-deletion').write_text(str(gate.getsockname()[1]))
-                first = pool.submit(reject, other)
+                first = pool.submit(remove, other)
                 channel, _ = gate.accept()
                 with channel:
-                    self.assertIn('1 image disapproved', reject(f))
+                    self.assertIn('Image deleted' if action == 'delete' else '1 image disapproved', remove(f))
                     self.assertFalse(first.done())
                 late = first.result()
             self.assertFalse(path.exists())
-            self.assertEqual(f.value("SELECT COUNT(*) FROM g_gallery_log WHERE log_action='disapprove'"), 1)
-            self.assertIn('No images disapproved', late)
+            self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 0)
+            self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_log WHERE log_action=?', action), 1)
+            if action == 'delete':
+                self.assertIn('Image not deleted', late)
+                self.assertEqual(int(setting(f, 'num_images')), 0)
+                self.assertEqual(f.value('SELECT user_images FROM g_gallery_users WHERE user_id=3'), 0)
+            else:
+                self.assertIn('No images disapproved', late)
 
     def test_album_rollback_retracts_disapproval_notification(self):
         with fresh(self.template) as f:
@@ -901,6 +1006,45 @@ class AlbumTests(unittest.TestCase):
                     self.assertEqual(f.value('SELECT image_status FROM g_gallery_images'), 1)
                     self.assertTrue(path.is_file())
                     self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_log'), 0)
+
+    def test_individual_moderation_updates_album_author_and_global_visibility(self):
+        with fresh(self.template) as f:
+            album = f.album()
+            f.role(album)
+            f.sql('UPDATE g_gallery_roles SET m_status=1')
+            photo, path = f.photo(album, 'Artist', 3, 'Artist', status=0)
+            f.sql('DELETE FROM g_gallery_users WHERE user_id=3')
+            f.login()
+            link = f'app.php/gallery/moderate/image/{photo}/'
+            credits = 'SELECT user_images FROM g_gallery_users WHERE user_id=3'
+            # The first publication inserts the author record. The following
+            # counter write must still return an error to the moderator.
+            f.sql("""CREATE TRIGGER reject_config BEFORE UPDATE OF config_value ON g_config
+                     WHEN OLD.config_name='phpbb_gallery_num_images' BEGIN SELECT RAISE(FAIL,'denied counter'); END""")
+            failure = confirm(f, f.visit(link + 'approve'))
+            f.sql('DROP TRIGGER reject_config')
+            with self.subTest(action='counter error'):
+                self.assertEqual(f.status, 200)
+                self.assertIn('SQL error', failure.text_content())
+                self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_log'), 0)
+                self.assertEqual(f.value('SELECT image_status FROM g_gallery_images'), 0)
+                self.assertIsNone(f.sql(credits).fetchone())
+                self.assertEqual(int(setting(f, 'num_images')), 0)
+            for action, status, message in [('approve', 1, '1 image approved'),
+                                            ('unapprove', 0, '1 image waiting for approval'),
+                                            ('lock', 2, '1 image locked'),
+                                            ('approve', 1, '1 image approved')]:
+                with self.subTest(action=action, status=status):
+                    doc = confirm(f, f.visit(link + action))
+                    self.assertEqual(f.status, 200)
+                    self.assertIn(message, doc.text_content())
+                    self.assertTrue(path.is_file())
+                    self.assertEqual(f.value('SELECT image_status FROM g_gallery_images'), status)
+                    visible = int(status != 0)
+                    self.assertEqual(f.value(credits), visible)
+                    self.assertEqual(int(setting(f, 'num_images')), visible)
+                    self.assertEqual(f.sql('SELECT album_images,album_images_real FROM g_gallery_albums').fetchone(),
+                                     (visible, 1))
 
     def test_approval_and_removal_credit_each_author_once(self):
         with fresh(self.template) as f:

@@ -6,10 +6,12 @@ import re
 import socket
 import tempfile
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from PIL import Image
 
+import lab
 from lab import denied_access, Forum, fresh, image, install, server
 from web import choices, colour, import_form, queue
 
@@ -37,6 +39,9 @@ class ImportTest(unittest.TestCase):
         driver.write_text(source.replace(marker, marker + "$this->dbo->exec('PRAGMA foreign_keys=ON');"))
 
     def setUp(self):
+        if self._testMethodName == 'test_rejected_png_with_jpeg_extension_leaves_no_files_or_rows':
+            self.php_tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+            self.enterContext(patch.object(lab, 'PHP', [*lab.PHP, '-d', f'sys_temp_dir={self.php_tmp}']))
         board = fresh(self.template, debug=True)
         self.f = board.__enter__()
         self.addCleanup(board.__exit__, None, None, None)
@@ -56,9 +61,14 @@ class ImportTest(unittest.TestCase):
             image(f.inbox / name, color, (1500, 800))
         form = import_form(f)
         self.assertCountEqual(choices(form, 'images'), names)
+        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_albums'), 0)
         link, _ = queue(f, form, names, username='')
+        album, = f.sql('SELECT album_id FROM g_gallery_albums WHERE album_user_id=2 AND parent_id=0').fetchone()
+        self.assertEqual(f.value('SELECT personal_album_id FROM g_gallery_users WHERE user_id=2'), album)
+        self.assertEqual(int(f.value('SELECT pf_gallery_palbum FROM g_profile_fields_data WHERE user_id=2')), album)
         f.visit(link)
         self.assert_counts(4)
+        self.assertEqual(f.sql('SELECT DISTINCT image_album_id FROM g_gallery_images').fetchall(), [(album,)])
         rows = f.sql('SELECT image_filename,filesize_upload,image_user_id FROM g_gallery_images ORDER BY image_id')
         for row, expected in zip(rows, ['vermelho', 'azul', 'verde', 'vermelho']):
             path = f.source / row[0]
@@ -111,11 +121,23 @@ class ImportTest(unittest.TestCase):
         data = original.read_bytes()
         before = set(f.source.iterdir())
         inbox = set(f.inbox.iterdir())
+
+        def copies():
+            # Check temporary files and cached copies on the whole disposable board.
+            return {p for p in f.board.rglob('*') if p.is_file() and
+                    (p.suffix.lower() in ('.jpg', '.jpeg', '.png', '.tmp', '.part') or
+                     (p.stat().st_size == len(data) and p.read_bytes() == data))}
+
+        existing = copies()
+        temporary = set(self.php_tmp.rglob('*'))
         link, _ = queue(f, import_form(f), [original.name])
         self.assertTrue(link)
         doc = f.visit(link)
         self.assertIn(original.name, doc.text_content())
+        self.assertIn('does not match the mime-type (image/png)', doc.text_content())
         self.assertEqual(original.read_bytes(), data)
+        self.assertFalse(copies() - existing)
+        self.assertEqual(set(self.php_tmp.rglob('*')), temporary)
         self.assertEqual(set(f.inbox.iterdir()), inbox)
         self.assertEqual(set(f.source.iterdir()), before)
         self.assert_counts(0)
@@ -288,9 +310,66 @@ class ImportTest(unittest.TestCase):
         with denied_access(f.inbox):
             assert_failure(f.submit(import_form(f), **{'images[]': names, 'users_pega': '1', 'submit': 'Submit'}))
             self.assertEqual(list(f.inbox.glob('*.json')), [])
+        # Fail after the directory permission check, in this board's PHP process only.
+        module = f.board / 'ext/phpbbgallery/acpimport/acp/main_module.php'
+        module.write_text(module.read_text() + r"""
+            function fail_checkpoint($stage) {
+                if (@file_get_contents('checkpoint-failure') === $stage) {
+                    \unlink('checkpoint-failure');
+                    return true;
+                }
+                return false;
+            }
+            function fopen($path, $mode) {
+                if ($mode === 'xb' && str_ends_with($path, '.json') && fail_checkpoint('open')) {
+                    return false;
+                }
+                return \fopen($path, $mode);
+            }
+            function fwrite($fp, $data) {
+                if (str_ends_with(stream_get_meta_data($fp)['uri'], '.json') && fail_checkpoint('short')) {
+                    return \fwrite($fp, $data, 1);
+                }
+                return \fwrite($fp, $data);
+            }
+        """)
+        fail = f.board / 'adm/checkpoint-failure'
+        before = {path: path.read_bytes() for path in f.inbox.iterdir() if path.is_file()}
+        owner = f.sql('SELECT personal_album_id FROM g_gallery_users WHERE user_id=2').fetchall()
+        profile = f.sql('SELECT pf_gallery_palbum FROM g_profile_fields_data WHERE user_id=2').fetchall()
+        count = f.value("SELECT config_value FROM g_config WHERE config_name='phpbb_gallery_num_pegas'")
+        for reason in ('open', 'short'):
+            with self.subTest(stage='initial', reason=reason):
+                fail.write_text(reason)
+                assert_failure(f.submit(import_form(f), **{'images[]': names, 'users_pega': '1', 'submit': 'Submit'}))
+                self.assertFalse(fail.exists())
+                self.assertEqual({p: p.read_bytes() for p in f.inbox.iterdir() if p.is_file()}, before)
+                self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_albums'), 0)
+                self.assertEqual(f.sql('SELECT personal_album_id FROM g_gallery_users WHERE user_id=2').fetchall(), owner)
+                self.assertEqual(f.sql('SELECT pf_gallery_palbum FROM g_profile_fields_data WHERE user_id=2').fetchall(), profile)
+                self.assertEqual(f.value("SELECT config_value FROM g_config WHERE config_name='phpbb_gallery_num_pegas'"), count)
+        # A failed album COMMIT must also discard the completed initial checkpoint.
+        f.sql('CREATE TABLE permit (id INTEGER PRIMARY KEY)')
+        f.sql('CREATE TABLE pending (ref INTEGER REFERENCES permit(id) DEFERRABLE INITIALLY DEFERRED)')
+        f.sql('CREATE TRIGGER reject_commit AFTER INSERT ON g_gallery_albums '
+              'BEGIN INSERT INTO pending (ref) VALUES (1); END')
+        assert_failure(f.submit(import_form(f), **{'images[]': names, 'users_pega': '1', 'submit': 'Submit'}))
+        self.assertEqual({p: p.read_bytes() for p in f.inbox.iterdir() if p.is_file()}, before)
+        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_albums'), 0)
+        f.sql('DROP TRIGGER reject_commit')
         link, _ = queue(f, import_form(f), names)
         with denied_access(f.inbox):
             assert_failure(f.visit(link))
+        before = {path: path.read_bytes() for path in f.inbox.iterdir() if path.is_file()}
+        files = set(f.source.iterdir())
+        for reason in ('open', 'short'):
+            with self.subTest(stage='next', reason=reason):
+                fail.write_text(reason)
+                assert_failure(f.visit(link))
+                self.assertFalse(fail.exists())
+                self.assertEqual({p: p.read_bytes() for p in f.inbox.iterdir() if p.is_file()}, before)
+                self.assertEqual(set(f.source.iterdir()), files)
+                self.assertEqual(f.value("SELECT COUNT(*) FROM g_config_text WHERE config_name LIKE 'phpbbgallery_import_%'"), 0)
         finish = redirect(f.visit(link))
         f.visit(finish)
         self.assert_counts(11)
@@ -336,12 +415,19 @@ class ImportTest(unittest.TestCase):
 
     def test_failed_insert_rolls_back_the_group_and_can_be_retried(self):
         f = self.f
+        # A first upload to a public album creates the owner's counter row
+        # inside the batch. Later errors must still roll back the whole group.
+        album = f.album()
         original = f.inbox / 'photo.jpg'
         image(original)
         image(f.inbox / 'other.jpg')
         data = original.read_bytes()
         before = set(f.source.iterdir())
-        link, _ = queue(f, import_form(f), ['other.jpg', original.name])
+        doc = f.submit(import_form(f), **{'images[]': ['other.jpg', original.name], 'album_id': album,
+                       'filename': 'filename', 'submit': 'Submit'})
+        link = redirect(doc)
+        self.assertTrue(link)
+        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_users WHERE user_id=2'), 0)
         f.sql("""CREATE TRIGGER reject_photo BEFORE INSERT ON g_gallery_images
                  WHEN NEW.image_name = 'photo'
                  BEGIN SELECT RAISE(FAIL, 'refuse'); END""")
@@ -351,8 +437,20 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(original.read_bytes(), data)
         self.assertTrue((f.inbox / 'other.jpg').exists())
         self.assertEqual(set(f.source.iterdir()), before)
-        self.assert_counts(0)
+        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 0)
         f.sql('DROP TRIGGER reject_photo')
+        f.sql("""CREATE TRIGGER reject_album BEFORE UPDATE OF album_images ON g_gallery_albums
+                 WHEN NEW.album_images > 0 BEGIN SELECT RAISE(FAIL, 'refuse'); END""")
+        doc = f.visit(link)
+        self.assertEqual(f.status, 200)
+        self.assertTrue(doc.xpath('//*[contains(@class,"errorbox")]'))
+        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 0)
+        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_users WHERE user_id=2'), 0)
+        self.assertEqual(int(f.value("SELECT config_value FROM g_config WHERE config_name='phpbb_gallery_num_images'")), 0)
+        self.assertEqual(original.read_bytes(), data)
+        self.assertTrue((f.inbox / 'other.jpg').exists())
+        self.assertEqual(set(f.source.iterdir()), before)
+        f.sql('DROP TRIGGER reject_album')
         f.visit(link)
         self.assert_counts(2)
 
