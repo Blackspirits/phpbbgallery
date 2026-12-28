@@ -287,16 +287,35 @@ class file
 	}
 
 	/**
-	 * Encode beside the original. Never truncate a photo on an unsuccessful edit.
-	 *
-	 * @param string $error Language key describing a failed write
-	 * @return int|false Number of bytes saved on success
+	 * Reserve an exclusive sibling. tempnam() may silently fall back to another
+	 * volume and comparing directory spellings is unreliable on Windows.
 	 */
-	public function replace_image($quality, $max_bytes, &$error)
+	private function temporary_file()
+	{
+		$path = dirname($this->image_source) . DIRECTORY_SEPARATOR . 'gallery-' . bin2hex(random_bytes(12)) . '.tmp';
+		$handle = @fopen($path, 'xb');
+		if (!$handle)
+		{
+			return false;
+		}
+		fclose($handle);
+		return $path;
+	}
+
+	/** A staged copy of a read-only photo can also be read-only on Windows. */
+	private function discard_staged_file($file)
+	{
+		if (!@unlink($file) && DIRECTORY_SEPARATOR === '\\' && @chmod($file, 0644))
+		{
+			@unlink($file);
+		}
+	}
+
+	/** Encode and verify before replacing the original or starting a database transaction. */
+	private function stage_image($quality, $max_bytes, &$size, &$error)
 	{
 		$error = 'NO_WRITE_ACCESS';
-		$source = $this->image_source;
-		$tmp = @tempnam(dirname($source), 'gallery-');
+		$tmp = $this->temporary_file();
 		if ($tmp === false)
 		{
 			return false;
@@ -304,7 +323,7 @@ class file
 
 		try
 		{
-			if (dirname($tmp) !== realpath(dirname($source)) || !$this->write_image($tmp, $quality, true))
+			if (!$this->write_image($tmp, $quality, true))
 			{
 				return false;
 			}
@@ -321,27 +340,163 @@ class file
 				$error = 'BAD_UPLOAD_FILE_SIZE';
 				return false;
 			}
-			$mode = @fileperms($source);
+			$mode = @fileperms($this->image_source);
 			if ($mode !== false && !@chmod($tmp, $mode & 0777))
 			{
 				return false;
 			}
-			if (!@rename($tmp, $source))
+			$error = '';
+			return $tmp;
+		}
+		finally
+		{
+			if ($error)
+			{
+				$this->discard_staged_file($tmp);
+			}
+		}
+	}
+
+	/** Replace a newly uploaded file before it has a database row. */
+	public function replace_image($quality, $max_bytes, &$error)
+	{
+		$tmp = $this->stage_image($quality, $max_bytes, $size, $error);
+		if ($tmp === false)
+		{
+			return false;
+		}
+		if (!@rename($tmp, $this->image_source))
+		{
+			$this->discard_staged_file($tmp);
+			$error = 'NO_WRITE_ACCESS';
+			return false;
+		}
+		clearstatcache(true, $this->image_source);
+		return $size;
+	}
+
+	/**
+	 * Apply a rotation and its metadata together on edit or on the last upload step.
+	 * A refused UPDATE must never touch the original or its cached previews.
+	 *
+	 * @return int|false Number of bytes saved on success
+	 */
+	public function save_rotation($db, $table, $image_id, $filename, $changes, &$error, $pending = false)
+	{
+		$error = 'SQL_ERROR_OCCURRED';
+		if ($db->get_transaction())
+		{
+			return false;
+		}
+		$tmp = $this->stage_image($this->gallery_config->get('jpg_quality'), $this->gallery_config->get('max_filesize'), $size, $error);
+		if ($tmp === false)
+		{
+			return false;
+		}
+
+		$backup = false;
+		$db->sql_return_on_error(true);
+		try
+		{
+			$error = 'SQL_ERROR_OCCURRED';
+			$changes['filesize_upload'] = $size;
+			$where = 'image_id = ' . (int) $image_id . " AND image_filename = '" . $db->sql_escape($filename) . "'";
+			$sql = 'UPDATE ' . $table . '
+				SET ' . $db->sql_build_array('UPDATE', $changes) . '
+				WHERE ' . $where;
+			if ($pending)
+			{
+				$sql .= ' AND image_status = ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN;
+			}
+			if (!$db->sql_transaction('begin') || !$db->sql_query($sql) || !$db->get_transaction())
+			{
+				return false;
+			}
+			// A repeated edit can have identical metadata. Publishing an orphan must change a row.
+			if (!$db->sql_affectedrows() && ($pending || !$this->rotation_matches($db, $table, $where, $changes)))
+			{
+				return false;
+			}
+
+			$error = 'NO_WRITE_ACCESS';
+			$backup = $this->temporary_file();
+			$mode = @fileperms($this->image_source);
+			if (!$backup || $mode === false || !@copy($this->image_source, $backup) ||
+				!@chmod($backup, $mode & 0777) || @filesize($backup) !== @filesize($this->image_source) ||
+				!@rename($tmp, $this->image_source))
 			{
 				return false;
 			}
 			$tmp = false;
-			clearstatcache(true, $source);
+			$error = 'SQL_ERROR_OCCURRED';
+			try
+			{
+				$committed = @$db->sql_transaction('commit');
+			}
+			catch (\Throwable $e)
+			{
+				$committed = false;
+			}
+			if (!$committed)
+			{
+				if ($db->get_transaction())
+				{
+					$db->sql_transaction('rollback');
+				}
+				// A lost COMMIT reply does not necessarily mean the database rolled back.
+				if (!$this->rotation_matches($db, $table, $where, $changes))
+				{
+					return false;
+				}
+			}
 			$error = '';
+			$this->delete_cache($filename);
 			return $size;
 		}
 		finally
 		{
-			if ($tmp !== false)
+			if ($db->get_transaction())
 			{
-				@unlink($tmp);
+				$db->sql_transaction('rollback');
+			}
+			$db->sql_return_on_error(false);
+			if ($tmp)
+			{
+				$this->discard_staged_file($tmp);
+			}
+			if ($backup && !$tmp && $error)
+			{
+				// Keep the backup if the filesystem also refuses the restoration.
+				if (!@rename($backup, $this->image_source))
+				{
+					$error = 'NO_WRITE_ACCESS';
+				}
+			}
+			else if ($backup)
+			{
+				$this->discard_staged_file($backup);
+			}
+			clearstatcache(true, $this->image_source);
+		}
+	}
+
+	private function rotation_matches($db, $table, $where, $changes)
+	{
+		$result = $db->sql_query('SELECT * FROM ' . $table . ' WHERE ' . $where);
+		if (!$result)
+		{
+			return false;
+		}
+		$row = $db->sql_fetchrow($result);
+		$db->sql_freeresult($result);
+		foreach ($changes as $column => $value)
+		{
+			if (!isset($row[$column]) || (string) $row[$column] !== (string) $value)
+			{
+				return false;
 			}
 		}
+		return true;
 	}
 
 	/**

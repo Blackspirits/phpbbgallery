@@ -198,34 +198,7 @@ class upload
 			{
 				trigger_error('FORM_INVALID');
 			}
-			// So we use ajax request to upload (so we are going to copy some functions from other upload
-			// Upload Quota Check
-			// 1. Check album-configuration Quota
-			if (($this->gallery_config->get('album_images') >= 0) && ($album_data['album_images'] >= $this->gallery_config->get('album_images')))
-			{
-				//@todo: Add return link
-				trigger_error('ALBUM_REACHED_QUOTA');
-			}
-
-			// 2. Check user-limit, if he is not allowed to go unlimited
-			if (!$this->auth->acl_check('i_unlimited', $album_id, $album_data['album_user_id']))
-			{
-				$sql = 'SELECT COUNT(image_id) count
-					FROM ' . $this->images_table . '
-					WHERE image_user_id = ' . (int) $this->user->data['user_id'] . '
-						AND image_status <> ' . (int) $this->block->get_image_status_orphan() . '
-						AND image_album_id = ' . (int) $album_id;
-				$result = $this->db->sql_query($sql);
-				$own_images = (int) $this->db->sql_fetchfield('count');
-				$this->db->sql_freeresult($result);
-				if ($own_images >= $this->auth->acl_check('i_count', $album_id, $album_data['album_user_id']))
-				{
-					//@todo: Add return link
-					trigger_error($this->language->lang('USER_REACHED_QUOTA', $this->auth->acl_check('i_count', $album_id, $album_data['album_user_id'])));
-				}
-			}
-
-			$upload_files_limit = ($this->auth->acl_check('i_unlimited', $album_id, $album_data['album_user_id'])) ? $this->gallery_config->get('num_uploads') : min(($this->auth->acl_check('i_count', $album_id, $album_data['album_user_id']) - $own_images), $this->gallery_config->get('num_uploads'));
+			$upload_files_limit = $this->remaining_slots($album_id, $album_data);
 			$process = $this->gallery_upload;
 			$process->set_up($album_id, $upload_files_limit);
 			$process->set_username($this->user->data['username']);
@@ -278,32 +251,7 @@ class upload
 		}
 		if ($mode == 'upload')
 		{
-			// Upload Quota Check
-			// 1. Check album-configuration Quota
-			if (($this->gallery_config->get('album_images') >= 0) && ($album_data['album_images'] >= $this->gallery_config->get('album_images')))
-			{
-				//@todo: Add return link
-				trigger_error('ALBUM_REACHED_QUOTA');
-			}
-
-			// 2. Check user-limit, if he is not allowed to go unlimited
-			if (!$this->auth->acl_check('i_unlimited', $album_id, $album_data['album_user_id']))
-			{
-				$sql = 'SELECT COUNT(image_id) count
-					FROM ' . $this->images_table . '
-					WHERE image_user_id = ' . (int) $this->user->data['user_id'] . '
-						AND image_status <> ' . (int) $this->block->get_image_status_orphan() . '
-						AND image_album_id = ' . (int) $album_id;
-				$result = $this->db->sql_query($sql);
-				$own_images = (int) $this->db->sql_fetchfield('count');
-				$this->db->sql_freeresult($result);
-				if ($own_images >= $this->auth->acl_check('i_count', $album_id, $album_data['album_user_id']))
-				{
-					//@todo: Add return link
-					trigger_error($this->language->lang('USER_REACHED_QUOTA', $this->auth->acl_check('i_count', $album_id, $album_data['album_user_id'])));
-				}
-			}
-
+			$upload_files_limit = $this->remaining_slots($album_id, $album_data);
 			if ($this->misc->display_captcha('upload'))
 			{
 				$captcha = $this->phpbb_container->get('captcha.factory')->get_instance($this->config['captcha_plugin']);
@@ -316,7 +264,6 @@ class upload
 
 			}
 
-			$upload_files_limit = ($this->auth->acl_check('i_unlimited', $album_id, $album_data['album_user_id'])) ? $this->gallery_config->get('num_uploads') : min(($this->auth->acl_check('i_count', $album_id, $album_data['album_user_id']) - $own_images), $this->gallery_config->get('num_uploads'));
 			$process = $this->gallery_upload;
 			$process->set_up($album_id, $upload_files_limit);
 			if ($submit)
@@ -358,7 +305,7 @@ class upload
 				if (empty($process->errors))
 				{
 					$files = $this->request->variable('files', array('name'=> array('' => ''), 'type' => array('' => ''), 'tmp_name' => array('' => ''), 'error' =>  array('' => ''), 'size' => array('' => '')), true, \phpbb\request\request_interface::FILES);
-					$count = count($files['name']);
+					$count = count(array_filter($files['name'], 'strlen'));
 					if ($count <= $upload_files_limit)
 					{
 						$process->upload_file($count);
@@ -454,31 +401,7 @@ class upload
 		{
 			if ($submit)
 			{
-				// Upload Quota Check
-				// 1. Check album-configuration Quota
-				if (($this->gallery_config->get('album_images') >= 0) && ($album_data['album_images'] >= $this->gallery_config->get('album_images')))
-				{
-					//@todo: Add return link
-					trigger_error('ALBUM_REACHED_QUOTA');
-				}
-
-				// 2. Check user-limit, if he is not allowed to go unlimited
-				if (!$this->auth->acl_check('i_unlimited', $album_id, $album_data['album_user_id']))
-				{
-					$sql = 'SELECT COUNT(image_id) count
-						FROM ' . $this->images_table . '
-						WHERE image_user_id = ' . (int) $this->user->data['user_id'] . '
-							AND image_status <> ' . (int) $this->block->get_image_status_orphan() . '
-							AND image_album_id = ' . (int) $album_id;
-					$result = $this->db->sql_query($sql);
-					$own_images = (int) $this->db->sql_fetchfield('count');
-					$this->db->sql_freeresult($result);
-					if ($own_images >= $this->auth->acl_check('i_count', $album_id, $album_data['album_user_id']))
-					{
-						//@todo: Add return link
-						trigger_error($this->language->lang('USER_REACHED_QUOTA', $this->auth->acl_check('i_count', $album_id, $album_data['album_user_id'])));
-					}
-				}
+				$upload_files_limit = $this->remaining_slots($album_id, $album_data);
 				$description_array = $this->request->variable('message', array(''), true);
 				foreach ($description_array as $var)
 				{
@@ -487,7 +410,6 @@ class upload
 						trigger_error($this->language->lang('DESC_TOO_LONG'));
 					}
 				}
-				$upload_files_limit = ($this->auth->acl_check('i_unlimited', $album_id, $album_data['album_user_id'])) ? $this->gallery_config->get('num_uploads') : min(($this->auth->acl_check('i_count', $album_id, $album_data['album_user_id']) - $own_images), $this->gallery_config->get('num_uploads'));
 
 				$upload_ids = $this->request->variable('upload_ids', array(''));
 
@@ -558,6 +480,43 @@ class upload
 			));
 		}
 		return $this->helper->render('gallery/posting_body.html', $page_title);
+	}
+
+	/** Recheck the remaining album and member allowances on both upload steps. */
+	private function remaining_slots($album_id, $album_data)
+	{
+		$limit = (int) $this->gallery_config->get('num_uploads');
+		$album_limit = (int) $this->gallery_config->get('album_images');
+		if ($album_limit >= 0)
+		{
+			if ($album_data['album_images'] >= $album_limit)
+			{
+				trigger_error('ALBUM_REACHED_QUOTA');
+			}
+			$limit = min($limit, $album_limit - $album_data['album_images']);
+		}
+		if (!$this->auth->acl_check('i_unlimited', $album_id, $album_data['album_user_id']))
+		{
+			$sql = 'SELECT COUNT(image_id) count
+				FROM ' . $this->images_table . '
+				WHERE image_user_id = ' . (int) $this->user->data['user_id'] . '
+					AND image_status <> ' . (int) $this->block->get_image_status_orphan() . '
+					AND image_album_id = ' . (int) $album_id;
+			$result = $this->db->sql_query($sql);
+			$own_images = (int) $this->db->sql_fetchfield('count');
+			$this->db->sql_freeresult($result);
+			$member_limit = (int) $this->auth->acl_check('i_count', $album_id, $album_data['album_user_id']);
+			if ($own_images >= $member_limit)
+			{
+				trigger_error($this->language->lang('USER_REACHED_QUOTA', $member_limit));
+			}
+			$limit = min($limit, $member_limit - $own_images);
+		}
+		if ($limit <= 0)
+		{
+			trigger_error('QUOTA_REACHED');
+		}
+		return $limit;
 	}
 
 	/**

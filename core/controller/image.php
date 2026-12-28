@@ -991,15 +991,10 @@ class image
 				}
 				else
 				{
-					$size = $image_tools->replace_image($this->gallery_config->get('jpg_quality'), $this->gallery_config->get('max_filesize'), $write_error);
+					$size = $image_tools->save_rotation($this->db, $this->table_images, $image_id, $image_data['image_filename'], $sql_ary, $write_error);
 					if ($size === false)
 					{
-						$errors[] = $this->language->lang($write_error);
-					}
-					else
-					{
-						$sql_ary['filesize_upload'] = $size;
-						$image_tools->delete_cache($image_data['image_filename']);
+						$errors[] = $this->language->lang($write_error, '', '');
 					}
 				}
 			}
@@ -1035,10 +1030,13 @@ class image
 
 			if (!$error)
 			{
-				$sql = 'UPDATE ' . $this->table_images . '
-					SET ' . $this->db->sql_build_array('UPDATE', $sql_ary) . '
-					WHERE image_id = ' . (int) $image_id;
-				$this->db->sql_query($sql);
+				if (!isset($image_tools))
+				{
+					$sql = 'UPDATE ' . $this->table_images . '
+						SET ' . $this->db->sql_build_array('UPDATE', $sql_ary) . '
+						WHERE image_id = ' . (int) $image_id;
+					$this->db->sql_query($sql);
+				}
 
 				if ($personal_album_id && $personal_album_id != $album_id)
 				{

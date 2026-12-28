@@ -149,6 +149,172 @@ class GalleryTests(unittest.TestCase):
         f.submit(doc.get_element_by_id('postform'), submit='Submit')
         self.assertEqual(f.sql('SELECT image_status,image_name FROM g_gallery_images').fetchone(), (1, 'Changed'))
 
+    def test_quota_changed_before_final_submission_preserves_each_caption(self):
+        f, album = self.forum()
+        f.config('num_uploads', 2)
+        f.login()
+        photos = [('first.jpg', jpeg()), ('second.jpg', jpeg())]
+        edit = self.upload_edit_form(f, album, photos)
+        original = f.sql('SELECT * FROM g_gallery_images ORDER BY image_id').fetchall()
+        before = set(f.source.iterdir())
+        for member_limit, album_limit in ((1, 10), (10, 1)):
+            with self.subTest(member_limit=member_limit, album_limit=album_limit):
+                f.sql('UPDATE g_gallery_roles SET i_unlimited=0,i_count=?', member_limit)
+                f.sql("UPDATE g_gallery_users SET user_permissions='' WHERE user_id=2")
+                f.config('album_images', album_limit)
+                f.purge()
+                doc = f.submit(edit, **{'image_name[0]': 'One', 'image_name[1]': 'Two',
+                                        'message[0]': 'D1', 'message[1]': 'D2', 'submit': 'Submit'})
+                self.assertEqual(f.status, 200)
+                self.assertIn('allowed to upload', doc.text_content())
+                form = doc.get_element_by_id('postform')
+                self.assertEqual([(form.fields.get(f'image_name[{i}]'), form.fields.get(f'message[{i}]'))
+                                  for i in (0, 1)], [('One', 'D1'), ('Two', 'D2')])
+                quick = f.visit(f'app.php/gallery/album/{album}/upload').get_element_by_id('postform')
+                result = json.load(f.post_upload(quick, photos, quick=True))
+                self.assertIn('allowed to upload', result['files'][0]['error'])
+                self.assertEqual(f.sql('SELECT * FROM g_gallery_images ORDER BY image_id').fetchall(), original)
+                self.assertEqual(set(f.source.iterdir()), before)
+                self.assertEqual(f.value('SELECT album_images FROM g_gallery_albums'), 0)
+                edit = form
+        f.config('album_images', 2)
+        f.purge()
+        f.submit(edit, submit='Submit')
+        self.assertEqual(f.sql('SELECT image_name,image_status FROM g_gallery_images ORDER BY image_id').fetchall(),
+                         [('One', 1), ('Two', 1)])
+        self.assertEqual(f.value('SELECT album_images FROM g_gallery_albums'), 2)
+        # Older templates can send empty inputs alongside the one remaining selection.
+        f.config('album_images', 3)
+        f.purge()
+        quick = f.visit(f'app.php/gallery/album/{album}/upload').get_element_by_id('postform')
+        result = json.load(f.post_upload(quick, [('', b''), ('last.jpg', jpeg())], quick=True))
+        self.assertEqual(len(result['files']), 1)
+        self.assertTrue(result['files'][0].get('url'))
+        self.assertEqual(f.value('SELECT album_images FROM g_gallery_albums'), 3)
+
+    def test_rotation_database_failure_preserves_file_and_cached_preview(self):
+        for pending in (False, True):
+            with self.subTest(pending=pending):
+                f, album = self.forum()
+                f.config('allow_rotate', 1)
+                f.login()
+                if pending:
+                    form = self.upload_edit_form(f, album, [('photo.jpg', jpeg())])
+                else:
+                    f.upload(album, 'photo.jpg', jpeg())
+                    key = f.value('SELECT image_id FROM g_gallery_images')
+                    form = f.visit(f'app.php/gallery/image/{key}/edit').get_element_by_id('postform')
+                row = f.sql('SELECT * FROM g_gallery_images').fetchone()
+                path = f.source / f.value('SELECT image_filename FROM g_gallery_images')
+                cache = f.source.parent / 'medium' / path.name
+                cache.write_bytes(b'old preview')
+                data = path.read_bytes()
+                before = set(f.source.iterdir())
+                f.sql("""CREATE TRIGGER refused BEFORE UPDATE OF image_name ON g_gallery_images
+                         BEGIN SELECT RAISE(ABORT, 'fixture'); END""")
+                doc = f.submit(form, **{'rotate[0]': '90', 'image_name[0]': 'Edited', 'submit': 'Submit'})
+                self.assertEqual(f.sql('SELECT * FROM g_gallery_images').fetchone(), row)
+                self.assertEqual(path.read_bytes(), data)
+                self.assertEqual(set(f.source.iterdir()), before)
+                self.assertEqual(cache.read_bytes(), b'old preview')
+                self.assertEqual(f.status, 200)
+                self.assertIn('SQL error', doc.text_content())
+                f.sql('DROP TRIGGER refused')
+                retry = doc.get_element_by_id('postform')
+                f.submit(retry, **{'rotate[0]': '90', 'submit': 'Submit'})
+                self.assertEqual(f.sql('SELECT image_name,image_status FROM g_gallery_images').fetchone(), ('Edited', 1))
+                self.assertFalse(cache.exists())
+                with Image.open(path) as result:
+                    self.assertEqual(result.size, (320, 480))
+
+    def test_rotation_handles_commit_failure_and_lost_reply(self):
+        f, album = self.forum()
+        driver = f.board / 'phpbb/db/driver/sqlite3.php'
+        source = driver.read_text()
+        setup = '$this->dbo->busyTimeout(60000);'
+        commit = "return $this->dbo->exec('COMMIT');"
+        self.assertEqual(source.count(setup), 1)
+        self.assertEqual(source.count(commit), 1)
+        source = source.replace(setup, setup + "$this->dbo->exec('PRAGMA foreign_keys=ON');")
+        driver.write_text(source.replace(commit, """
+            $ok = $this->dbo->exec('COMMIT');
+            $marker = dirname(__DIR__, 3) . '/lose-rotation-reply';
+            if ($ok && is_file($marker) && $this->dbo->querySingle("SELECT count(*) FROM g_gallery_images WHERE image_name='Edited'"))
+            {
+                unlink($marker);
+                return false;
+            }
+            return $ok;
+        """))
+        f.config('allow_rotate', 1)
+        f.login()
+        form = self.upload_edit_form(f, album, [('photo.jpg', jpeg())])
+        row = f.sql('SELECT * FROM g_gallery_images').fetchone()
+        path = f.source / f.value('SELECT image_filename FROM g_gallery_images')
+        path.chmod(0o640)
+        data = path.read_bytes()
+        files = set(f.source.iterdir())
+        # This allows the real UPDATE, then rejects the COMMIT.
+        f.sql('CREATE TABLE permit (id INTEGER PRIMARY KEY)')
+        f.sql('CREATE TABLE pending (ref INTEGER REFERENCES permit(id) DEFERRABLE INITIALLY DEFERRED)')
+        f.sql('CREATE TRIGGER refused AFTER UPDATE OF image_name ON g_gallery_images '
+              'BEGIN INSERT INTO pending (ref) VALUES (1); END')
+        doc = f.submit(form, **{'rotate[0]': '90', 'image_name[0]': 'Edited', 'submit': 'Submit'})
+        self.assertIn('SQL error', doc.text_content())
+        self.assertEqual(f.sql('SELECT * FROM g_gallery_images').fetchone(), row)
+        self.assertEqual(set(f.source.iterdir()), files)
+        self.assertEqual(path.read_bytes(), data)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+        f.sql('DROP TRIGGER refused')
+        marker = f.board / 'lose-rotation-reply'
+        marker.touch()
+        retry = doc.get_element_by_id('postform')
+        f.submit(retry, **{'rotate[0]': '90', 'submit': 'Submit'})
+        self.assertFalse(marker.exists())
+        self.assertEqual(f.sql('SELECT image_name,image_status FROM g_gallery_images').fetchone(), ('Edited', 1))
+        self.assertEqual(f.value('SELECT album_images FROM g_gallery_albums'), 1)
+        self.assertEqual(f.value('SELECT user_images FROM g_gallery_users WHERE user_id=2'), 1)
+        with Image.open(path) as result:
+            self.assertEqual(result.size, (320, 480))
+        self.assertEqual(set(f.source.iterdir()), files)
+
+    def test_rotation_of_png_gif_and_webp(self):
+        f, album = self.forum()
+        f.config('allow_rotate', 1)
+        f.login()
+        for fmt in ('PNG', 'GIF', 'WEBP'):
+            with self.subTest(fmt=fmt):
+                key, path = f.photo(album, fmt)
+                target = path.with_suffix('.' + fmt.lower())
+                path.unlink()
+                Image.new('RGB', (110, 75), 'red').save(target, fmt)
+                f.sql('UPDATE g_gallery_images SET image_filename=? WHERE image_id=?', target.name, key)
+                form = f.visit(f'app.php/gallery/image/{key}/edit').get_element_by_id('postform')
+                f.submit(form, **{'rotate[0]': '270', 'submit': 'Submit'})
+                self.assertEqual(f.status, 200)
+                with Image.open(target) as saved:
+                    self.assertEqual((saved.format, saved.size), (fmt, (75, 110)))
+                self.assertEqual(f.value('SELECT filesize_upload FROM g_gallery_images WHERE image_id=?', key),
+                                 target.stat().st_size)
+
+    def test_imagerotate_returning_false_keeps_photo_pending(self):
+        f, album = self.forum()
+        # Simulate the GD error in this board only. The PHP function remains available.
+        source = f.board / 'ext/phpbbgallery/core/file/file.php'
+        source.write_text(source.read_text() + "\nfunction imagerotate($im, $angle, $bg) { return false; }\n")
+        f.config('allow_rotate', 1)
+        f.login()
+        form = self.upload_edit_form(f, album, [('photo.jpg', jpeg())])
+        self.assertIn('rotate[0]', form.fields)
+        before = f.sql('SELECT * FROM g_gallery_images').fetchone()
+        path = f.source / f.value('SELECT image_filename FROM g_gallery_images')
+        data = path.read_bytes()
+        doc = f.submit(form, **{'rotate[0]': '90', 'image_name[0]': 'New', 'submit': 'Submit'})
+        self.assertEqual(f.status, 200)
+        self.assertIn('rotation is unavailable', doc.text_content())
+        self.assertEqual(f.sql('SELECT * FROM g_gallery_images').fetchone(), before)
+        self.assertEqual(path.read_bytes(), data)
+
     def test_failed_write_preserves_the_original_and_title(self):
         f, album = self.forum()
         f.config('allow_rotate', 1)
@@ -198,6 +364,26 @@ class GalleryTests(unittest.TestCase):
         f.upload(album, 'normal.jpg', jpeg())
         self.assertEqual(f.value('SELECT count(*) FROM g_gallery_images WHERE image_allow_comments=0'), 2)
 
+    def test_individual_comment_checkbox_overrides_the_member_default(self):
+        f, album = self.forum()
+        f.config('allow_comments', 1)
+        f.config('comment_user_control', 1)
+        f.login()
+        for choice in (False, True):
+            with self.subTest(allow=choice):
+                f.sql('UPDATE g_gallery_users SET user_allow_comments=? WHERE user_id=2', int(not choice))
+                form = f.visit(f'app.php/gallery/album/{album}/upload').get_element_by_id('postform')
+                checkbox = form.inputs['allow_comments']
+                self.assertEqual(checkbox.checked, not choice)
+                checkbox.checked = choice
+                response = f.post_upload(form, [('choice.jpg', jpeg())])
+                edit = html.fromstring(response.read(), base_url=response.geturl()).get_element_by_id('postform')
+                f.submit(edit, submit='Submit')
+                self.assertEqual(f.sql('SELECT image_status,image_allow_comments FROM g_gallery_images '
+                                       'ORDER BY image_id DESC LIMIT 1').fetchone(), (1, int(choice)))
+                self.assertEqual(f.value('SELECT user_allow_comments FROM g_gallery_users WHERE user_id=2'),
+                                 int(not choice))
+
     def test_comments_after_global_switch_is_reenabled(self):
         f, album = self.forum()
         f.sql('UPDATE g_gallery_roles SET c_post=1')
@@ -245,15 +431,24 @@ class GalleryTests(unittest.TestCase):
         # Keep an actual upload form and its valid token when the dates change.
         start(-60)
         form = f.visit(route).get_element_by_id('postform')
+        before = set(f.source.rglob('*'))
         for offset in (86400, -90000):
             start(offset)
             self.assertFalse(f.visit(route).xpath('//form[@id="postform"]'))
             for quick in (False, True):
                 with self.subTest(offset=offset, quick=quick):
                     response = f.post_upload(form, [('outside.jpg', jpeg())], quick)
-                    self.assertEqual(f.status, 200)
-                    self.assertIn(b'You are not authorised to access this area.', response.read())
+                    # phpBB returns the denial page (or JSON notice) with HTTP 200.
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(response.geturl(), form.action)
+                    if quick:
+                        self.assertEqual(json.load(response)['MESSAGE_TEXT'], 'You are not authorised to access this area.')
+                    else:
+                        doc = html.fromstring(response.read())
+                        self.assertIn('You are not authorised to access this area.', doc.text_content())
+                        self.assertFalse(doc.xpath('//form[@id="postform"]'))
                     self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 0)
+                    self.assertEqual(set(f.source.rglob('*')), before)
         start(-60)
         response = f.post_upload(form, [('open.jpg', jpeg())], quick=True)
         self.assertTrue(json.load(response)['files'][0].get('url'))
@@ -312,7 +507,7 @@ class GalleryTests(unittest.TestCase):
                   % (len(model.encode()), model))
         for value in (legacy, legacy[:-2], legacy + 'trailing', '{"EXIF":{"FNumber":"invalid"}}', ''):
             with self.subTest(cache=value):
-                f.sql('UPDATE g_gallery_images SET image_exif_data=? WHERE image_id=?', value, key)
+                f.sql('UPDATE g_gallery_images SET image_has_exif=3,image_exif_data=? WHERE image_id=?', value, key)
                 page = f.visit(f'app.php/gallery/image/{key}')
                 self.assertEqual(f.status, 200)
                 if value == legacy:

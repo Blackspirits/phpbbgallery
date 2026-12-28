@@ -208,14 +208,25 @@ class upload
 		//$this->files = $this->form_upload('files');
 		$files = $this->file_upload->handle_upload('phpbbgallery.core.files.types.multiform', 'files');
 
+		// Multipart forms can include unused file inputs. Only selected files consume slots.
+		$files = array_filter($files, function ($file)
+		{
+			return $file->get('uploadname') !== '';
+		});
+		if ($this->file_limit && count($files) > $this->file_limit - $this->uploaded_files)
+		{
+			$this->quota_error();
+			return false;
+		}
 		foreach ($files as $var)
 		{
-			$this->file = $var;
-			if (!$this->file->get('uploadname'))
+			if ($this->file_limit && $this->uploaded_files >= $this->file_limit)
 			{
-				return false;
+				// An archive earlier in this request may already have filled the batch.
+				$this->quota_error();
+				break;
 			}
-
+			$this->file = $var;
 			if ($this->file->get('extension') == 'zip')
 			{
 				$this->zip_file = $this->file;
@@ -423,12 +434,13 @@ class upload
 	 */
 	public function update_image($image_id, $needs_approval = false, $is_in_contest = false)
 	{
-		if ($this->file_limit && ($this->uploaded_files > $this->file_limit))
+		$this->file_count = (int) $this->array_id2row[$image_id];
+		// In the second HTTP request only loaded_files reflects the pending batch.
+		if ($this->file_limit && max($this->uploaded_files, $this->loaded_files) > $this->file_limit)
 		{
 			$this->new_error($this->language->lang('UPLOAD_ERROR', $this->image_data[$image_id]['image_name'], $this->language->lang('QUOTA_REACHED')));
 			return false;
 		}
-		$this->file_count = (int) $this->array_id2row[$image_id];
 
 		// Create message parser instance
 		if (!class_exists('parse_message'))
@@ -502,7 +514,14 @@ class upload
 		}
 		else
 		{
-			$sql_ary['filesize_upload'] = $this->image_data[$image_id]['filesize_upload'];
+			$size = $this->tools->save_rotation($this->db, $this->images_table, $image_id, $image_data['image_filename'], array_merge($sql_ary, $additional_sql_data), $write_error, true);
+			if ($size === false)
+			{
+				$this->new_error($this->language->lang($write_error, '', ''));
+				return false;
+			}
+			$this->image_data[$image_id]['filesize_upload'] = $size;
+			return true;
 		}
 
 		$sql_ary = array_merge($sql_ary, $additional_sql_data);
@@ -563,12 +582,15 @@ class upload
 		// Rotate the image
 		if ($this->gallery_config->get('allow_rotate') && $this->get_rotating())
 		{
-			$this->tools->rotate_image($this->get_rotating(), $this->gallery_config->get('allow_resize'));
-			if ($this->tools->rotated)
+			$rotation_error = $this->tools->rotate_image($this->get_rotating(), $this->gallery_config->get('allow_resize'));
+			if ($rotation_error)
 			{
-				$this->file->height = $this->tools->image_size['height'];
-				$this->file->width = $this->tools->image_size['width'];
+				$this->file->remove();
+				$this->new_error($this->language->lang($rotation_error));
+				return false;
 			}
+			$this->file->height = $this->tools->image_size['height'];
+			$this->file->width = $this->tools->image_size['width'];
 		}
 
 		// Resize oversized images
@@ -637,14 +659,6 @@ class upload
 				$this->new_error($this->language->lang($rotation_error));
 				return null;
 			}
-			$size = $this->tools->replace_image($this->gallery_config->get('jpg_quality'), $this->gallery_config->get('max_filesize'), $write_error);
-			if ($size === false)
-			{
-				$this->new_error($this->language->lang($write_error));
-				return null;
-			}
-			$this->image_data[$image_id]['filesize_upload'] = $size;
-			$this->tools->delete_cache($this->image_data[$image_id]['image_filename']);
 		}
 		return $this->tools->rotated;
 	}
