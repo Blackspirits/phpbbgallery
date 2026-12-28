@@ -42,6 +42,7 @@ $lang = array_merge($lang, [
 	'IMPORT_USER_EXP'				=> 'Du kannst die Bilder auch einem anderem Mitglied zuordnen lassen.',
 	'IMPORT_USERS_PEGA'				=> 'In das persönliche Album des Benutzers laden.',
 
+	'IMPORT_IN_PROGRESS'			=> 'Dieser Importstapel wird bereits verarbeitet.',
 	'MISSING_IMPORT_SCHEMA'			=> 'Das Import-Schema (%s) konnte nicht gefunden werden.',
 
 	'NO_FILE_SELECTED'				=> 'Du musst mindestens eine Datei auswählen.',

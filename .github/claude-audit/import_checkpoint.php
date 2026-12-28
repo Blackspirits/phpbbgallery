@@ -6,6 +6,7 @@
 require dirname(__DIR__, 2) . '/acpimport/acp/main_module.php';
 require dirname(__DIR__, 2) . '/acpcleanup/cleanup.php';
 define('USERS_TABLE', 'users');
+define('CONFIG_TEXT_TABLE', 'config_text');
 
 function adm_back_link($uri)
 {
@@ -31,6 +32,17 @@ class checkpoint_fixture
 	public function sql_query($sql)
 	{
 		return $this->conn->query($sql);
+	}
+
+	public function sql_build_array($mode, $row)
+	{
+		return '(config_name, config_value) VALUES (' . $this->conn->quote($row['config_name']) . ', ' .
+			$this->conn->quote($row['config_value']) . ')';
+	}
+
+	public function sql_affectedrows()
+	{
+		return (int) $this->conn->query('SELECT changes()')->fetchColumn();
 	}
 
 	public function sql_fetchrow($result)
@@ -88,7 +100,8 @@ function process_checkpoint($module, $token, $expected)
 
 $user = $gallery_url = $db = new checkpoint_fixture();
 $db->conn = new PDO('sqlite::memory:');
-$db->conn->exec("CREATE TABLE users (user_id INTEGER, username TEXT, user_colour TEXT);
+$db->conn->exec("CREATE TABLE config_text (config_name TEXT PRIMARY KEY, config_value TEXT);
+	CREATE TABLE users (user_id INTEGER, username TEXT, user_colour TEXT);
 	INSERT INTO users VALUES (2, 'Admin', '');
 	CREATE TABLE test_gallery_albums (album_id INTEGER);
 	INSERT INTO test_gallery_albums VALUES (1)");
@@ -125,7 +138,7 @@ try
 	}
 	try
 	{
-		process_checkpoint($module, $token, 'MISSING_IMPORT_SCHEMA');
+		process_checkpoint($module, $token, 'IMPORT_IN_PROGRESS');
 	}
 	finally
 	{
@@ -133,7 +146,7 @@ try
 	}
 	process_checkpoint($module, $token, 'IMPORT_FINISHED');
 	clearstatcache();
-	if (is_file($path) || $db->commits !== 1)
+	if (is_file($path) || $db->commits !== 1 || $db->conn->query('SELECT COUNT(*) FROM config_text')->fetchColumn())
 	{
 		throw new RuntimeException('Checkpoint was not consumed once');
 	}

@@ -42,6 +42,7 @@ $lang = array_merge($lang, [
 	'IMPORT_USER_EXP'				=> 'Puoi aggiungere le immagini a un altro utente da qui.',
 	'IMPORT_USERS_PEGA'				=> 'Carica alla galleria personale dell\'utente.',
 
+	'IMPORT_IN_PROGRESS'			=> 'Questo lotto di immagini è già in fase di importazione.',
 	'MISSING_IMPORT_SCHEMA'			=> 'Lo schema di importazione specificato (%s) non e\' stato trovato.',
 
 	'NO_FILE_SELECTED'				=> 'Devi selezionare almeno un file.',

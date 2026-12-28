@@ -1,6 +1,8 @@
 """ACP import regressions. Run python3 -m unittest test_import inside the audit lab."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
+import socket
 import tempfile
 import time
 import unittest
@@ -8,7 +10,7 @@ from urllib.parse import urlsplit
 
 from PIL import Image
 
-from lab import fresh, image, install
+from lab import Forum, fresh, image, install, server
 from web import choices, colour, import_form, queue
 
 
@@ -101,6 +103,72 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(titles, [f'Photo {n}' for n in range(7, 17)])
         self.assertEqual((f.inbox / 'wrong.jpg').read_bytes(), original)
         self.assertEqual(len(set(f.source.iterdir()) - before), 10)
+
+    def test_missing_filename_is_readable_and_escaped(self):
+        f = self.f
+        name = ' <b>Tom & "Jerry".jpg'
+        path = f.inbox / name
+        image(path)
+        key = name.encode().hex()
+        link, _ = queue(f, import_form(f), [key])
+        path.unlink()
+        doc = f.visit(link)
+        self.assertEqual(f.status, 200)
+        error = doc.xpath('//*[contains(@class,"errorbox")]')[0].text_content()
+        self.assertIn('The requested file could not be found', error)
+        self.assertIn(name.strip(), error)
+        self.assertNotIn(key, error)
+        self.assert_counts(0)
+
+    def test_concurrent_requests_for_one_batch(self):
+        f = self.f
+        names = [f'photo{i}.jpg' for i in range(10)]
+        for name in names:
+            image(f.inbox / name)
+        link, _ = queue(f, import_form(f), names)
+
+        # Pause the first PHP process at the author lookup under the checkpoint
+        # lock. Closing the test socket releases the disposable SQLite driver.
+        driver = f.board / 'phpbb/db/driver/sqlite3.php'
+        source = driver.read_text()
+        marker = '$this->last_query_text = $query;'
+        self.assertEqual(source.count(marker), 1)
+        with socket.socket() as gate:
+            gate.bind(('127.0.0.1', 0))
+            gate.listen()
+            gate.settimeout(10)
+            driver.write_text(source.replace(marker, marker + f"""
+                if (str_contains($query, 'g_gallery_albums a') && str_contains($query, 'u.user_colour')) {{
+                    $gate = stream_socket_client('tcp://127.0.0.1:{gate.getsockname()[1]}');
+                    stream_set_timeout($gate, 15);
+                    fread($gate, 1);
+                    fclose($gate);
+                }}"""))
+            with server(f.board, debug=True) as (base, logs), ThreadPoolExecutor(max_workers=1) as pool:
+                other = Forum(f.board, base, logs)
+                self.addCleanup(other.db.close)
+                for cookie in f.cookies.cookiejar:
+                    other.cookies.cookiejar.set_cookie(cookie)
+                first = pool.submit(other.visit, link)
+                channel, _ = gate.accept()
+                with channel:
+                    busy = f.visit(link)
+                    self.assertFalse(first.done())
+                    self.assert_counts(0)
+                completed = first.result()
+                self.assertEqual(other.status, 200)
+                self.assertFalse(completed.xpath('//*[contains(@class,"errorbox")]'))
+
+        self.assertEqual(f.status, 200)
+        self.assertIn('This import batch is already being processed.', busy.text_content())
+        self.assertNotIn('could not be found', busy.text_content())
+        self.assert_counts(10)
+        self.assertEqual(f.value('SELECT album_images FROM g_gallery_albums'), 10)
+        self.assertFalse(any((f.inbox / name).exists() for name in names))
+        replay = f.visit(link)
+        self.assertIn('could not be found', replay.text_content())
+        self.assertNotIn('already being processed', replay.text_content())
+        self.assert_counts(10)
 
     def test_same_second_batches_are_independent(self):
         f = self.f

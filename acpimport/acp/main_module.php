@@ -193,99 +193,76 @@ class main_module
 
 	private function process_import($token)
 	{
-		global $db, $gallery_url, $table_prefix, $user;
+		global $db, $gallery_url, $user;
 
 		$directory = $gallery_url->path('import');
 		$path = $directory . $token . '.json';
-		if (!preg_match('/^[a-f0-9]{32}$/D', $token) || is_link($path) || !($fp = @fopen($path, 'r+b')) ||
-			!flock($fp, LOCK_EX | LOCK_NB) || !is_file($path))
+		if (!preg_match('/^[a-f0-9]{32}$/D', $token) || is_link($path) || !is_file($path) || !($fp = @fopen($path, 'r+b')))
 		{
 			trigger_error($user->lang('MISSING_IMPORT_SCHEMA', $token . '.json') . adm_back_link($this->u_action), E_USER_WARNING);
 		}
-
-		$batch = json_decode(stream_get_contents($fp), true);
-		if (!is_writable($directory) || !isset($batch['album_id'], $batch['user_id'], $batch['start_time'], $batch['num_offset'],
-			$batch['done_images'], $batch['image_name'], $batch['filename'], $batch['images'], $batch['errors']) ||
-			!is_array($batch['images']) || !is_array($batch['errors']))
+		if (!flock($fp, LOCK_EX | LOCK_NB, $busy))
 		{
-			trigger_error($user->lang('IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
+			fclose($fp);
+			trigger_error($user->lang($busy ? 'IMPORT_IN_PROGRESS' : 'IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
 		}
 
-		// The album or the intended author may have disappeared between requests.
-		$sql = 'SELECT u.username, u.user_colour, u.user_id
-			FROM ' . USERS_TABLE . ' u, ' . $table_prefix . 'gallery_albums a
-			WHERE a.album_id = ' . (int) $batch['album_id'] . '
-				AND u.user_id = ' . (int) $batch['user_id'];
-		$result = $db->sql_query($sql);
-		$author = $db->sql_fetchrow($result);
-		$db->sql_freeresult($result);
-		if (!$author)
-		{
-			trigger_error($user->lang('IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
-		}
-
-		$files = $this->import_files();
-		$prepared = array();
-		$next = null;
-		$saved = false;
+		// Each group writes a receipt in the same transaction as its rows. A request
+		// that stopped after COMMIT can finish cleanup without saving the rows again.
+		$receipt_key = 'phpbbgallery_import_' . $token;
 		try
 		{
-			foreach (array_splice($batch['images'], 0, 10) as $key)
+			$batch = json_decode(stream_get_contents($fp), true);
+			if (!is_writable($directory) || !isset($batch['album_id'], $batch['user_id'], $batch['start_time'], $batch['num_offset'],
+				$batch['done_images'], $batch['image_name'], $batch['filename'], $batch['images'], $batch['errors']) ||
+				!is_array($batch['images']) || !is_array($batch['errors']))
 			{
-				if (!isset($files[$key]))
-				{
-					$batch['errors'][] = $user->lang('FILE_NOT_FOUND', $key);
-					continue;
-				}
-
-				$file = $files[$key];
-				$data = $this->prepare_image($file, $batch, $author);
-				if (!is_array($data))
-				{
-					$batch['errors'][] = $data;
-					continue;
-				}
-				$prepared[$file['path']] = $data;
-				$batch['done_images']++;
+				trigger_error($user->lang('IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
 			}
 
-			// Persist the next checkpoint before committing this group or removing any originals.
-			$next = $batch['images'] ? $this->create_import_schema($batch) : null;
-			$saved = $next !== false && $this->save_images($prepared, $batch);
+			$sql = 'SELECT config_value FROM ' . CONFIG_TEXT_TABLE . "
+				WHERE config_name = '$receipt_key'";
+			$result = $db->sql_query($sql);
+			$row = $db->sql_fetchrow($result);
+			$db->sql_freeresult($result);
+
+			$files = $this->import_files();
+			$keys = array_splice($batch['images'], 0, 10);
+			$receipt = $row ? json_decode($row['config_value'], true) : $this->import_group($receipt_key, $batch, $keys, $files);
+			if (!isset($receipt['originals'], $receipt['errors'], $receipt['next']) ||
+				!is_array($receipt['originals']) || !is_array($receipt['errors']) ||
+				!is_string($receipt['next']) || ($receipt['next'] !== '' && !preg_match('/^[a-f0-9]{32}$/D', $receipt['next'])))
+			{
+				trigger_error($user->lang('IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
+			}
+
+			$batch['done_images'] += count($receipt['originals']);
+			$batch['errors'] = array_merge($batch['errors'], $receipt['errors']);
+			$next = $receipt['next'];
+			// A different photo may now occupy the same import path.
+			foreach ($receipt['originals'] as $key => $original)
+			{
+				if (isset($files[$key], $original['stored'], $original['digest']) && in_array($key, $keys, true) &&
+					is_file($gallery_url->path('upload') . $original['stored']) &&
+					@hash_file('sha256', $files[$key]['path']) === $original['digest'])
+				{
+					@unlink($files[$key]['path']);
+				}
+			}
+			// Invalidate under lock for callers that already opened this checkpoint.
+			$invalidated = @ftruncate($fp, 0);
 		}
 		finally
 		{
-			if ($saved)
-			{
-				// Invalidate the committed batch while locked, even for requests that already opened it.
-				@ftruncate($fp, 0);
-			}
 			fclose($fp);
-			if ($saved)
-			{
-				// Windows may refuse to remove an open file.
-				@unlink($path);
-			}
-			else
-			{
-				foreach ($prepared as $data)
-				{
-					@unlink($gallery_url->path('upload') . $data['image_filename']);
-				}
-				if ($next)
-				{
-					@unlink($directory . $next . '.json');
-				}
-			}
 		}
-		if (!$saved)
+		// Windows may refuse to remove an open file. If both operations failed,
+		// retain the receipt so even a readable checkpoint cannot repeat this group.
+		if (@unlink($path) || $invalidated)
 		{
-			trigger_error($user->lang('IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
-		}
-
-		foreach ($prepared as $source => $data)
-		{
-			@unlink($source);
+			$sql = 'DELETE FROM ' . CONFIG_TEXT_TABLE . "
+				WHERE config_name = '$receipt_key'";
+			$db->sql_query($sql);
 		}
 
 		if ($next)
@@ -300,8 +277,92 @@ class main_module
 		trigger_error($user->lang('IMPORT_FINISHED', $batch['done_images']) . adm_back_link($this->u_action));
 	}
 
+	/** Decode a normalisation-safe key for display only, never for a filesystem lookup. */
+	private function missing_filename($key)
+	{
+		if (preg_match('/^(?:[a-f0-9]{2}){1,255}$/D', $key))
+		{
+			$option = \phpbbgallery\core\file\file::filename_option(hex2bin($key));
+			if ($option['key'] === $key)
+			{
+				return $option['label'];
+			}
+		}
+		return $key;
+	}
+
+	private function import_group($receipt_key, $batch, $keys, $files)
+	{
+		global $db, $gallery_url, $table_prefix, $user;
+
+		// The album or the intended author may have disappeared between requests.
+		$sql = 'SELECT u.username, u.user_colour, u.user_id
+			FROM ' . USERS_TABLE . ' u, ' . $table_prefix . 'gallery_albums a
+			WHERE a.album_id = ' . (int) $batch['album_id'] . '
+				AND u.user_id = ' . (int) $batch['user_id'];
+		$result = $db->sql_query($sql);
+		$author = $db->sql_fetchrow($result);
+		$db->sql_freeresult($result);
+		if (!$author)
+		{
+			return false;
+		}
+
+		$prepared = $originals = array();
+		$error_offset = count($batch['errors']);
+		$next = '';
+		$saved = false;
+		try
+		{
+			foreach ($keys as $key)
+			{
+				if (!isset($files[$key]))
+				{
+					$batch['errors'][] = $user->lang('FILE_NOT_FOUND', $this->missing_filename($key));
+					continue;
+				}
+
+				$file = $files[$key];
+				$digest = @hash_file('sha256', $file['path']);
+				$data = $digest === false ? $user->lang('IMPORT_FILE_FAILED', $file['name']) : $this->prepare_image($file, $batch, $author);
+				if (!is_array($data))
+				{
+					$batch['errors'][] = $data;
+					continue;
+				}
+				$prepared[$key] = $data;
+				$originals[$key] = array('stored' => $data['image_filename'], 'digest' => $digest);
+				$batch['done_images']++;
+			}
+
+			// Only the delta for these ten files belongs in the receipt.
+			$next = $batch['images'] ? $this->create_import_schema($batch) : '';
+			$receipt = array(
+				'next'		=> $next,
+				'originals'	=> $originals,
+				'errors'	=> array_slice($batch['errors'], $error_offset),
+			);
+			$saved = $next !== false && $this->save_images($prepared, $batch, $receipt_key, $receipt);
+			return $saved ? $receipt : false;
+		}
+		finally
+		{
+			if (!$saved)
+			{
+				foreach ($prepared as $data)
+				{
+					@unlink($gallery_url->path('upload') . $data['image_filename']);
+				}
+				if ($next)
+				{
+					@unlink($gallery_url->path('import') . $next . '.json');
+				}
+			}
+		}
+	}
+
 	/** Insert the prepared rows and account for them exactly once. */
-	private function save_images($prepared, $batch)
+	private function save_images($prepared, $batch, $receipt_key, $receipt)
 	{
 		global $db, $table_prefix, $phpbb_container, $gallery_config, $gallery_album;
 
@@ -309,7 +370,17 @@ class main_module
 		$success = false;
 		try
 		{
-			if (!$db->sql_transaction('begin'))
+			$value = json_encode($receipt);
+			if ($value === false || !$db->sql_transaction('begin'))
+			{
+				return false;
+			}
+			// The primary key also prevents a second writer claiming this token.
+			$sql = 'INSERT INTO ' . CONFIG_TEXT_TABLE . ' ' . $db->sql_build_array('INSERT', array(
+				'config_name'	=> $receipt_key,
+				'config_value'	=> $value,
+			));
+			if (!$db->sql_query($sql) || $db->sql_affectedrows() != 1)
 			{
 				return false;
 			}

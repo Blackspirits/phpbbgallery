@@ -46,6 +46,13 @@ The PHPUnit case runs both unit and functional groups, fails on risky or skipped
 tests and checks that neither group is empty. The functional group shares its
 board and creates albums, permissions and users in order. Run that group in full.
 
+The import tests use two PHP server processes to send overlapping requests for
+one batch. A separate disposable SQLite driver exits immediately after a real
+commit so the same URL can be retried before Gallery has removed the originals.
+These tests also check that a refused commit remains retryable and that a new
+file at an old path survives recovery. The Windows job tests locking, replay
+and file moves on PHP 7.2, 7.3 and 8.3 using an empty batch and SQLite.
+
 The Claude audit still checks the exact release under review. Its probes record
 observations even when a defect is present. For example, the import test that
 rejects an unknown author runs separately from image resizing and counting.

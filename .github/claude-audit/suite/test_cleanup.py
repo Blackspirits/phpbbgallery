@@ -1,4 +1,5 @@
 """Regression checks for the Cleanup ACP on an isolated phpBB board."""
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -97,6 +98,33 @@ class CleanupTest(unittest.TestCase):
         self.assertEqual(f.value("SELECT COUNT(*) FROM g_gallery_images WHERE image_name='água'"), 4)
         self.assertFalse(any((f.inbox / name).exists() for name in names))
         self.assertEqual((f.source / names[0]).read_bytes(), originals[names[0]])
+
+    def test_orphan_control_characters_and_undefined_legacy_byte(self):
+        f = self.f
+        names = ['abc\r1.jpg', 'abc\n1.jpg', 'abc\ufeff1.jpg', os.fsdecode(b'abc\x811.jpg')]
+        for i, name in enumerate(names):
+            image(f.source / name, color=(15 * i, 30 * i, 58 * i))
+        originals = {name: (f.source / name).read_bytes() for name in names}
+        form = self.form('entry')
+        keys = choices(form, 'entry')
+        self.assertCountEqual(keys, [os.fsencode(name).hex() for name in names])
+        self.assertEqual(len(set(form.xpath('//select[@id="entry"]/option/text()'))), len(names))
+        doc = self.request_delete(form, **{'entry[]': keys, 'move_to_import': 1})
+        self.assertFalse(confirm(f, doc).xpath('//*[contains(@class,"errorbox")]'))
+        for name, data in originals.items():
+            self.assertFalse((f.source / name).exists())
+            self.assertEqual((f.inbox / name).read_bytes(), data)
+
+        f.role(system=-2)
+        form = import_form(f)
+        self.assertCountEqual(choices(form, 'images'), keys)
+        self.assertEqual(len(set(form.xpath('//select[@id="images"]/option/text()'))), len(names))
+        link, _ = queue(f, form, keys)
+        f.visit(link)
+        self.assertEqual(f.status, 200)
+        rows = f.sql('SELECT image_filename FROM g_gallery_images')
+        self.assertCountEqual([(f.source / row[0]).read_bytes() for row in rows], originals.values())
+        self.assertFalse(any((f.inbox / name).exists() for name in names))
 
     def test_move_rechecks_files_and_never_replaces_destination(self):
         f = self.f
