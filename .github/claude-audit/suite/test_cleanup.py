@@ -244,6 +244,48 @@ class CleanupTest(unittest.TestCase):
         self.assertEqual(f.sql('SELECT image_id,image_filemissing FROM g_gallery_images').fetchall(),
                          [(restored, 0)])
 
+    def test_overlapping_author_and_source_selections_are_not_errors(self):
+        f = self.f
+        key, path = f.photo(self.album, 'Gone', 999, 'Former')
+        path.unlink()
+        doc = self.request_delete(self.form('source'), **{'source[]': [key], 'author[]': [key]})
+        result = confirm(f, doc)
+        self.assertEqual(f.status, 200)
+        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 0)
+        self.assertFalse(result.xpath('//*[contains(@class,"errorbox")]'))
+        self.assertNotIn('No eligible items', result.text_content())
+
+    def test_replacement_at_source_removal_is_preserved(self):
+        f = self.f
+        source = f.source / 'replace.jpg'
+        image(source)
+        data = source.read_bytes()
+        doc = self.request_delete(self.form('entry'), **{'entry[]': [source.name], 'move_to_import': 1})
+        # Replace the directory entry at the last possible moment, after all initial checks.
+        helper = f.board.parent / 'race.php'
+        helper.write_text(r"""<?php namespace phpbbgallery\acpcleanup;
+            function swap_source($path) {
+                if (basename($path) === 'replace.jpg' && basename(dirname($path)) === 'source') {
+                    file_put_contents($path . '.new', 'edited');
+                    \rename($path . '.new', $path);
+                }
+            }
+            function unlink($path) {
+                swap_source($path);
+                return \unlink($path);
+            }
+            function rename($path, $target) {
+                swap_source($path);
+                return \rename($path, $target);
+            }
+        """)
+        result = confirm(f, doc)
+        self.assertEqual(f.status, 200)
+        self.assertTrue(result.xpath('//*[contains(@class,"errorbox")]'))
+        self.assertIn('recovered-', result.text_content())
+        self.assertIn(b'edited', [p.read_bytes() for p in f.source.glob('*.jpg')])
+        self.assertIn(data, [p.read_bytes() for p in f.inbox.glob('*.jpg')])
+
     def test_scans_offer_only_completed_uploads(self):
         f = self.f
         visible, missing = f.photo(self.album, 'Previous', 999, 'Former')

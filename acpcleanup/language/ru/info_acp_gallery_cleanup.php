@@ -47,7 +47,7 @@ $lang = array_merge($lang, [
 	'CLEAN_SOURCES_DONE'			=> 'Изображения без файла удалены',
 
 	'CONFIRM_CLEAN'					=> 'Это действие не может быть отменено!',
-	'CONFIRM_CLEAN_AUTHORS'			=> 'Удалить изображеиня без действительного автора?',
+	'CONFIRM_CLEAN_AUTHORS'			=> 'Удалить изображения без действительного автора?',
 	'CONFIRM_CLEAN_COMMENTS'		=> 'Удалить комментарии без действительного автора?',
 	'CONFIRM_CLEAN_ENTRIES'			=> 'Файлы без записей в БД удалить?',
 	'CONFIRM_MOVE_ENTRIES'			=> 'Переместить выбранные файлы в папку импорта? Существующие файлы будут сохранены.',
@@ -80,10 +80,10 @@ $lang = array_merge($lang, [
 	'LOG_CLEANUP_DELETE_NO_AUTHOR'	=> '%s Изображения без действительных авторов были удалены',
 	'LOG_CLEANUP_COMMENT_DELETE_NO_AUTHOR'	=> '%s Комментарии без действительных авторов были удалены',
 
-	'MOVE_TO_IMPORT'	=> 'Move images to Import directory',
-	'MOVE_TO_USER'		=> 'Move to user',
-	'MOVE_TO_USER_EXP'	=> 'Images and comments will be moved as those of user you have defined. If none is selected - Anonymous will be used.',
-	'CLEAN_USER_NOT_FOUND'	=> 'The user you selected does not exists!',
+	'MOVE_TO_IMPORT'	=> 'Переместить изображения в папку импорта',
+	'MOVE_TO_USER'		=> 'Передать пользователю',
+	'MOVE_TO_USER_EXP'	=> 'Изображения и комментарии будут переданы выбранному пользователю. Если пользователь не выбран, автором будет указан гость.',
+	'CLEAN_USER_NOT_FOUND'	=> 'Выбранный пользователь не существует!',
 
 	'GALLERY_CORE_NOT_FOUND'		=> 'Сначала необходимо установить и включить расширение phpBB Gallery Core.',
 ]);

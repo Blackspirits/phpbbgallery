@@ -220,13 +220,28 @@ class cleanup
 			$digest = @hash_file('sha256', $destination);
 			$changed = !$digest || $digest !== @hash_file('sha256', $source);
 			clearstatcache();
-			if (!$changed && $this->matches_file($copy, @lstat($destination)) && $this->matches_source($stat, $source) && @unlink($source))
+			if (!$changed && $this->matches_file($copy, @lstat($destination)) && $this->matches_source($stat, $source))
 			{
-				return true;
+				// Claim the entry before removing it. Another writer can replace the
+				// original pathname even after the last lstat. Never unlink that name.
+				$claimed = dirname($source) . '/recovered-' . bin2hex(random_bytes(16)) . strrchr(rtrim($source), '.');
+				if (@rename($source, $claimed))
+				{
+					clearstatcache();
+					if ($this->matches_source($stat, $claimed) && $this->matches_file($copy, @lstat($destination))
+						&& $digest === @hash_file('sha256', $claimed) && $digest === @hash_file('sha256', $destination)
+						&& @unlink($claimed))
+					{
+						return true;
+					}
+					// Keep the claimed file under its recovery name. Restoring it by
+					// rename could overwrite a later change at the original path.
+					$changed = true;
+				}
 			}
 		}
 
-		// Even a failed unlink may mean that the source has disappeared.
+		// Even a failed rename may mean that the source has disappeared.
 		clearstatcache();
 		if (!$this->matches_file($copy, @lstat($destination)))
 		{
@@ -280,7 +295,7 @@ class cleanup
 	 * The moderation service validates each image against a single album.
 	 * Derive both that album and its filename map from current database rows.
 	 */
-	private function delete_matching_images($where, $missing_only = false, $include_orphans = false)
+	private function delete_matching_images($where, $missing_only = false, $include_orphans = false, &$removed = null)
 	{
 		$sql = 'SELECT image_id, image_album_id, image_filename, image_status
 			FROM ' . $this->images_table . '
@@ -311,6 +326,10 @@ class cleanup
 		{
 			$this->moderate->delete_images(array_keys($files), $files, $album_id);
 			$count += count($files);
+			if (is_array($removed))
+			{
+				$removed += $files;
+			}
 		}
 		// Incomplete uploads are outside moderation. Remove them with their album only.
 		if ($orphans)
@@ -320,13 +339,14 @@ class cleanup
 		return $count;
 	}
 
-	public function delete_images($image_ids)
+	public function delete_images($image_ids, &$removed = null)
 	{
+		$removed = array();
 		if (!$this->source_available())
 		{
 			return 'CLEAN_SOURCE_UNAVAILABLE';
 		}
-		$count = $this->delete_matching_images($this->db->sql_in_set('image_id', (array) $image_ids, false, true), true);
+		$count = $this->delete_matching_images($this->db->sql_in_set('image_id', (array) $image_ids, false, true), true, false, $removed);
 		if (!$count)
 		{
 			return 'CLEAN_NO_ACTION';

@@ -169,7 +169,10 @@ class main_module
 			}
 			if ($missing_sources)
 			{
-				$message[] = $core_cleanup->delete_images($missing_sources);
+				$message[] = $core_cleanup->delete_images($missing_sources, $removed);
+				// The same photo can appear in both lists. A restored file may
+				// still have a missing author, so exclude only actual deletions.
+				$missing_authors = array_diff($missing_authors, array_keys($removed));
 			}
 			if ($missing_authors)
 			{
