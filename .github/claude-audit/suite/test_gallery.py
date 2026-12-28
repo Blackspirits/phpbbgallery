@@ -1,10 +1,12 @@
 """Regression checks using the actual upload, edit, UCP and EXIF pages."""
 
+import io
 import json
 from pathlib import Path
 import tempfile
 import time
 import unittest
+import zipfile
 from unittest.mock import patch
 
 from lxml import html
@@ -51,12 +53,16 @@ class GalleryTests(unittest.TestCase):
             self.assertEqual(f.status, 200)
             return response
 
-        for angle, values in ((180, {'image_name[0]': ''}), (90, {}), (45, {'image_name[0]': 'Changed'})):
-            with self.subTest(angle=angle):
+        for angle, values in ((180, {'image_name[0]': ''}), (90, {'image_name[0]': ''}),
+                              (90, {}), (45, {'image_name[0]': 'Changed'})):
+            with self.subTest(angle=angle, fields=values):
                 doc = edit(angle, **values)
                 self.assertEqual(data, original.read_bytes())
                 self.assertTrue(doc.xpath('//form[@id="postform"]'))
-                if angle == 90:
+                if values.get('image_name[0]') == '':
+                    self.assertIn('You must specify a name', doc.text_content())
+                    self.assertNotIn('dimension size is too large', doc.text_content())
+                elif angle == 90:
                     self.assertIn('dimension size is too large', doc.text_content())
                 if angle == 45:
                     self.assertIn('rotation angle', doc.text_content())
@@ -195,6 +201,22 @@ class GalleryTests(unittest.TestCase):
         self.assertEqual(len(result['files']), 1)
         self.assertTrue(result['files'][0].get('url'))
         self.assertEqual(f.value('SELECT album_images FROM g_gallery_albums'), 3)
+        # The stale form is still valid, but the last slot is now occupied.
+        before = set(f.source.iterdir())
+        for album_limit, expected in ((3, 'This album has reached the quota'),
+                                      (4, 'You are not allowed to upload more than')):
+            with self.subTest(album_limit=album_limit):
+                f.config('album_images', album_limit)
+                f.sql('UPDATE g_gallery_roles SET i_count=3')
+                f.sql("UPDATE g_gallery_users SET user_permissions='' WHERE user_id=2")
+                f.purge()
+                response = f.post_upload(quick, [('extra.jpg', jpeg())], quick=True)
+                self.assertEqual(response.status, 200)
+                notice = json.load(response)
+                self.assertIn(expected, notice['MESSAGE_TEXT'])
+                self.assertNotIn('files', notice)
+                self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 3)
+                self.assertEqual(set(f.source.iterdir()), before)
 
     def test_rotation_database_failure_preserves_file_and_cached_preview(self):
         for pending in (False, True):
@@ -240,6 +262,16 @@ class GalleryTests(unittest.TestCase):
 
     def test_rotation_handles_commit_failure_and_lost_reply(self):
         f, album = self.forum()
+        # Extensions can add nullable metadata through the upload event. A lost
+        # COMMIT response must not restore the old bytes for a committed NULL.
+        f.sql("ALTER TABLE g_gallery_images ADD COLUMN optional_caption TEXT DEFAULT 'before'")
+        listener = f.board / 'ext/phpbbgallery/exif/event/exif_listener.php'
+        code = listener.read_text()
+        hook = 'public function upload_update_image_before($event)\n\t{'
+        self.assertEqual(code.count(hook), 1)
+        listener.write_text(code.replace(hook, hook + """
+            $event['additional_sql_data'] = array_merge($event['additional_sql_data'], ['optional_caption' => null]);
+        """))
         driver = f.board / 'phpbb/db/driver/sqlite3.php'
         source = driver.read_text()
         setup = '$this->dbo->busyTimeout(60000);'
@@ -262,6 +294,7 @@ class GalleryTests(unittest.TestCase):
         form = self.upload_edit_form(f, album, [('photo.jpg', jpeg())])
         row = f.sql('SELECT * FROM g_gallery_images').fetchone()
         path = f.source / f.value('SELECT image_filename FROM g_gallery_images')
+        self.assertEqual(f.value('SELECT optional_caption FROM g_gallery_images'), 'before')
         path.chmod(0o640)
         data = path.read_bytes()
         files = set(f.source.iterdir())
@@ -281,6 +314,7 @@ class GalleryTests(unittest.TestCase):
         marker.touch()
         retry = doc.get_element_by_id('postform')
         f.submit(retry, **{'rotate[0]': '90', 'submit': 'Submit'})
+        self.assertIsNone(f.value('SELECT optional_caption FROM g_gallery_images'))
         self.assertFalse(marker.exists())
         self.assertEqual(f.sql('SELECT image_name,image_status FROM g_gallery_images').fetchone(), ('Edited', 1))
         self.assertEqual(f.value('SELECT album_images FROM g_gallery_albums'), 1)
@@ -487,6 +521,45 @@ class GalleryTests(unittest.TestCase):
         self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images WHERE image_status=1 AND image_contest=1'), 2)
         self.assertEqual(f.value('SELECT album_images FROM g_gallery_albums WHERE album_id=?', album), 2)
         self.assertEqual(f.value('SELECT user_images FROM g_gallery_users WHERE user_id=2'), 2)
+
+    def test_empty_zip_reports_the_archive_and_preserves_existing_files(self):
+        f, album = self.forum()
+        f.config('allow_zip', 1)
+        f.login()
+        before = set(f.source.iterdir()), set(f.inbox.iterdir())
+        for entry in ('', 'folder/', 'notes.txt'):
+            with self.subTest(entry=entry):
+                data = io.BytesIO()
+                with zipfile.ZipFile(data, 'w') as archive:
+                    if entry:
+                        archive.writestr(entry, b'')
+                _, rows = f.upload(album, 'empty.zip', data.getvalue(), quick=True)
+                self.assertEqual(f.status, 200)
+                self.assertEqual(len(rows), 1)
+                self.assertIn('empty.zip', rows[0]['error'])
+                self.assertIn('No images found.', rows[0]['error'])
+                self.assertEqual((set(f.source.iterdir()), set(f.inbox.iterdir())), before)
+                self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 0)
+                self.assertEqual(f.value('SELECT album_images FROM g_gallery_albums'), 0)
+
+    def test_subscription_labels_preserve_quotes_and_entities(self):
+        f, album = self.forum()
+        key, _ = f.photo(album)
+        f.sql('INSERT INTO g_gallery_watch (album_id,user_id) VALUES(?,2)', album)
+        f.sql('INSERT INTO g_gallery_watch (image_id,user_id) VALUES(?,2)', key)
+        f.login()
+        # A legacy row can contain literal quotes. phpBB form input is stored escaped.
+        name = 'Café "A" & B'
+        for title in (name, 'Café &quot;A&quot; &amp; B'):
+            with self.subTest(title=title):
+                f.sql('UPDATE g_gallery_albums SET album_name=?', title)
+                f.sql('UPDATE g_gallery_images SET image_name=?', title)
+                page = f.visit('ucp.php?i=-phpbbgallery-core-ucp-main_module&mode=manage_subscriptions')
+                for item, number in [('album', album), ('image', key)]:
+                    box, = page.xpath(f'//input[@name="{item}_id_ary[]"]')
+                    self.assertEqual(box.get('aria-label'), f'{name} (#{number})')
+                    self.assertEqual(box.get('value'), str(number))
+                    self.assertEqual(set(box.attrib), {'type', 'name', 'aria-label', 'value'})
 
     def test_accessible_subscription_pages(self):
         f, album = self.forum()

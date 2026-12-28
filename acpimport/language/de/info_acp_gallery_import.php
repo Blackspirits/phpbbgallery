@@ -31,6 +31,7 @@ $lang = array_merge($lang, [
 	'IMPORT_ALBUM'					=> 'Zielalbum:',
 	'IMPORT_DEBUG_MES'				=> '%1$s Bilder importiert. Es sind noch %2$s Bilder zu importieren.',
 	'IMPORT_DIR_EMPTY'				=> 'Das Verzeichnis %s ist leer. Du musst die Bilder erst hochladen, bevor du sie importieren kannst.',
+	'IMPORT_DIR_UNAVAILABLE'		=> 'Das Importverzeichnis konnte nicht gelesen werden. Prüfe, ob das Verzeichnis existiert und phpBB darauf zugreifen kann.',
 	'IMPORT_FILE_FAILED'			=> 'Das Bild „%s“ konnte nicht importiert werden.',
 	'IMPORT_FINISHED'				=> 'Alle %1$s Bilder erfolgreich importiert.',
 	'IMPORT_FINISHED_ERRORS'		=> '%1$s Bilder wurden erfolgreich importiert, aber die folgenden Fehler sind aufgetreten:<br /><br />',

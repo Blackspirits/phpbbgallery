@@ -203,6 +203,7 @@ $lang = array_merge($lang, array(
 	'NOT_ALLOWED_FILE_TYPE'			=> 'Este tipo de archivo no está permitido',
 	'NOT_RATED'						=> 'no calificado',
 
+	'GALLERY_DELETE_FILES_REMAIN' => 'Las imágenes se han eliminado de la galería, pero no se han podido borrar algunos archivos del disco. Contacta con la administración del foro.',
 	'NO_WRITE_ACCESS'				=> 'Falta el directorio de carga o phpBB no tiene acceso de escritura.<br>Por favor, póngase en contacto con el administrador del foro!',
 
 	'ORDER'							=> 'Pedido',

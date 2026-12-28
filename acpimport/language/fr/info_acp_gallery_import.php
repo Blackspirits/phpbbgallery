@@ -31,6 +31,7 @@ $lang = array_merge($lang, [
 	'IMPORT_ALBUM'					=> 'Importer les images de l’album:',
 	'IMPORT_DEBUG_MES'				=> '%1$s images importées. Il y a encore %2$s images restantes.',
 	'IMPORT_DIR_EMPTY'				=> 'Le dossier %s est vide. Vous devez charger des images, avant de pouvoir les importer.',
+	'IMPORT_DIR_UNAVAILABLE'		=> 'Impossible de lire le dossier d’importation. Vérifiez que le dossier existe et que phpBB peut y accéder.',
 	'IMPORT_FILE_FAILED'			=> 'Impossible d’importer « %s ».',
 	'IMPORT_FINISHED'				=> 'Les %1$s images ont été importées avec succès.',
 	'IMPORT_FINISHED_ERRORS'		=> 'Les %1$s images ont été importées avec succès, mais les erreurs suivantes se sont produites :<br /><br />',

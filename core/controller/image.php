@@ -1038,9 +1038,14 @@ class image
 
 			$error = implode('<br />', $errors);
 
+			$moving = $personal_album_id && $personal_album_id != $album_id;
+			if (!$error && $moving && !$this->image->move_image(array($image_id), $personal_album_id, $album_id, $sql_ary))
+			{
+				$error = $this->language->lang('SQL_ERROR_OCCURRED', '', '');
+			}
 			if (!$error)
 			{
-				if (!isset($image_tools))
+				if (!$moving && !isset($image_tools))
 				{
 					$sql = 'UPDATE ' . $this->table_images . '
 						SET ' . $this->db->sql_build_array('UPDATE', $sql_ary) . '
@@ -1048,9 +1053,8 @@ class image
 					$this->db->sql_query($sql);
 				}
 
-				if ($personal_album_id && $personal_album_id != $album_id)
+				if ($moving)
 				{
-					$this->image->move_image(array($image_id), $personal_album_id, $album_id);
 					$this->album->update_info($personal_album_id);
 				}
 				$this->album->update_info($album_id);
@@ -1165,9 +1169,15 @@ class image
 
 		if (confirm_box(true))
 		{
-			if (!$this->moderate->delete_images(array($image_id), array($image_id => $image_data['image_filename']), $album_id, $deleted))
+			$success = $this->moderate->delete_images(array($image_id), array($image_id => $image_data['image_filename']), $album_id, $deleted, false, $error);
+			// A late filesystem failure does not undo the committed database removal.
+			if ($deleted && $this->user->data['user_id'] != $image_data['image_user_id'])
 			{
-				trigger_error('NO_WRITE_ACCESS');
+				$this->gallery_log->add_log('moderator', 'delete', $image_data['image_album_id'], $image_id, array('LOG_GALLERY_DELETED', $image_data['image_name']));
+			}
+			if (!$success)
+			{
+				trigger_error($this->language->lang($error, '', ''));
 			}
 			if (!$deleted)
 			{
@@ -1178,10 +1188,6 @@ class image
 			$message = $this->language->lang('DELETED_IMAGE') . '<br />';
 			$message .= '<br />' . sprintf($this->language->lang('CLICK_RETURN_ALBUM'), '<a href="' . $album_backlink . '">', '</a>');
 
-			if ($this->user->data['user_id'] != $image_data['image_user_id'])
-			{
-				$this->gallery_log->add_log('moderator', 'delete', $image_data['image_album_id'], $image_id, array('LOG_GALLERY_DELETED', $image_data['image_name']));
-			}
 			// So we need to see if there are still unapproved images in the album
 			$this->notification_helper->read('approval', $album_id);
 			$this->url->meta_refresh(3, $album_backlink);

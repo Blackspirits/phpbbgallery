@@ -99,13 +99,14 @@ class main_module
 			}
 			if ($request->is_set_post('prune_time_check'))
 			{
-				$prune_time = explode('-', $request->variable('prune_time', ''));
-
-				if (count($prune_time) !== 3 || !checkdate((int) $prune_time[1], (int) $prune_time[2], (int) $prune_time[0]))
+				// image_time is unsigned. gmmktime would reinterpret 0030 as 2030.
+				$value = $request->variable('prune_time', '');
+				$cutoff = \DateTimeImmutable::createFromFormat('!Y-m-d', $value, new \DateTimeZone('UTC'));
+				if (!$cutoff || $cutoff->format('Y-m-d') !== $value || $cutoff->getTimestamp() < 0)
 				{
 					trigger_error($user->lang['CLEAN_PRUNE_NO_PATTERN'] . adm_back_link($this->u_action), E_USER_WARNING);
 				}
-				$prune_pattern['image_time'] = gmmktime(0, 0, 0, (int) $prune_time[1], (int) $prune_time[2], (int) $prune_time[0]);
+				$prune_pattern['image_time'] = $cutoff->getTimestamp();
 			}
 			if ($request->is_set_post('prune_comments_check'))
 			{
@@ -188,7 +189,7 @@ class main_module
 				if ($deleted)
 				{
 					$message = array_merge($message, $deleted);
-					$cache->destroy('_albums');
+					$phpbb_container->get('phpbbgallery.core.cache')->destroy_albums();
 					$gallery_auth->set_user_permissions('all', '');
 				}
 			}

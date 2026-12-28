@@ -243,7 +243,7 @@ class albums_module
 						$cache->destroy('sql', $table_prefix . 'gallery_albums');
 						$cache->destroy('sql', $table_prefix . 'gallery_modscache');
 						$cache->destroy('sql', $table_prefix . 'gallery_permissions');
-						$cache->destroy('_albums');
+						$phpbb_container->get('phpbbgallery.core.cache')->destroy_albums();
 						$phpbb_ext_gallery_core_auth->set_user_permissions('all', '');
 
 						$acl_url = '&amp;mode=manage&amp;action=v_mask&amp;album_id[]=' . $album_data['album_id'];
@@ -293,6 +293,7 @@ class albums_module
 					$log = $phpbb_container->get('phpbbgallery.core.log');
 					$log->add_log('admin', 'move', $row['album_id'], 0, array('LOG_ALBUM_' . strtoupper($action), $row['album_name'], $move_album_name));
 					$cache->destroy('sql', $table_prefix . 'gallery_albums');
+					$phpbb_container->get('phpbbgallery.core.cache')->destroy_albums();
 				}
 
 			break;

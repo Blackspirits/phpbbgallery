@@ -460,6 +460,17 @@ class file
 			}
 			// Creating the initial member record may reset DBAL error handling.
 			$db->sql_return_on_error(true);
+			// Publication may have spent time updating counters after taking the album lock.
+			// Roll back the draft and its credits if the file disappeared during those writes.
+			if ($pending && $publish)
+			{
+				clearstatcache(true, $this->image_source);
+				if (!is_file($this->image_source) || !is_readable($this->image_source) || !@filesize($this->image_source))
+				{
+					$error = 'INVALID_IMAGE';
+					return false;
+				}
+			}
 			try
 			{
 				$committed = @$db->sql_transaction('commit');
@@ -523,9 +534,15 @@ class file
 		}
 		$row = $db->sql_fetchrow($result);
 		$db->sql_freeresult($result);
+		if (!$row)
+		{
+			return false;
+		}
 		foreach ($changes as $column => $value)
 		{
-			if (!isset($row[$column]) || (string) $row[$column] !== (string) $value)
+			// Extension metadata can be NULL. Distinguish it from a missing column or an empty string.
+			if (!array_key_exists($column, $row) || is_null($row[$column]) !== is_null($value) ||
+				(string) $row[$column] !== (string) $value)
 			{
 				return false;
 			}

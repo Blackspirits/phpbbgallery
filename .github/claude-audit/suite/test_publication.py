@@ -167,6 +167,38 @@ class PublicationTest(unittest.TestCase):
         self.assertEqual(f.sql('SELECT image_status,image_name FROM g_gallery_images').fetchone(), (1, 'Retry me'))
         self.check_totals(1)
 
+    def test_file_removed_during_publication_rolls_back_credits_and_draft(self):
+        f = self.f
+        form = self.edit('late')
+        name = f.value('SELECT image_filename FROM g_gallery_images')
+        photo = f.source / name
+        before = photo.read_bytes()
+        # The first file check has passed. Remove it when the real UPDATE is executed.
+        driver = f.board / 'phpbb/db/driver/sqlite3.php'
+        source = driver.read_text()
+        marker = '$this->last_query_text = $query;'
+        self.assertEqual(source.count(marker), 1)
+        driver.write_text(source.replace(marker, marker + """
+            if (str_starts_with(ltrim($query), 'UPDATE g_gallery_images') &&
+                str_contains($query, 'image_status') && is_file('late-removal')) {
+                if (unlink(file_get_contents('late-removal'))) {
+                    unlink('late-removal');
+                }
+            }
+        """))
+        flag = f.board / 'late-removal'
+        flag.write_text(str(photo))
+        page = f.submit(form, **{'image_name[0]': 'Retry', 'submit': 'Submit'})
+        self.assertFalse(flag.exists() or photo.exists())
+        self.assertEqual(f.value('SELECT image_status FROM g_gallery_images'), 3)
+        self.assertIn('Invalid Image', page.text_content())
+        self.check_totals(0)
+        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_watch'), 0)
+        photo.write_bytes(before)
+        f.submit(page.get_element_by_id('postform'), submit='Submit')
+        self.check_totals(1)
+        self.assertEqual(f.value('SELECT image_name FROM g_gallery_images'), 'Retry')
+
     def test_missing_source_in_mixed_batch_only_publishes_surviving_photo(self):
         f = self.f
         edit = self.edit('lost', 'ready')

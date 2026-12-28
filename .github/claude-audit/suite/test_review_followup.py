@@ -7,7 +7,7 @@ import unittest
 from PIL import Image
 
 from lab import MODULES, denied_access, fresh, install, jpeg, php
-from web import personal
+from web import confirm, personal
 
 
 class ReviewFollowupTest(unittest.TestCase):
@@ -75,7 +75,7 @@ class ReviewFollowupTest(unittest.TestCase):
                             JOIN g_notification_types t ON t.notification_type_id=n.notification_type_id
                             WHERE notification_type_name='phpbbgallery.core.notification.image_not_approved'
                             AND item_id >= ? ORDER BY user_id""", one).fetchall()
-                self.assertEqual(rows, [(2, first, three if first == other else two), (member, other, three)])
+                self.assertEqual(rows, [(2, first, two), (member, other, three)])
 
     def test_duplicate_subscription_titles_have_distinct_accessible_names(self):
         with fresh(self.template) as f:
@@ -129,6 +129,84 @@ class ReviewFollowupTest(unittest.TestCase):
                 self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 1)
                 self.assertEqual(f.value("SELECT config_value FROM g_config WHERE config_name='phpbb_gallery_num_images'"), '1')
 
+    def personal_tree(self, f):
+        f.role(system=-2)
+        f.login()
+        root = 'ucp.php?i=-phpbbgallery-core-ucp-main_module&mode=manage_albums'
+        form = next(x for x in f.visit(root).forms if 'initialise' in x.action)
+        f.submit(form, submit=form.xpath('.//input[@name="submit"]/@value')[0])
+        album = f.value('SELECT album_id FROM g_gallery_albums WHERE album_user_id=2')
+        child = f.album('Child', parent=album, left=2, right=3)
+        f.sql('UPDATE g_gallery_albums SET left_id=1,right_id=4 WHERE album_id=?', album)
+        f.sql('UPDATE g_gallery_albums SET album_user_id=2 WHERE album_id=?', child)
+        _, first = f.photo(album, 'First')
+        photo, second = f.photo(child, 'Second')
+        f.sql('UPDATE g_gallery_users SET user_images=2 WHERE user_id=2')
+        f.sql('INSERT INTO g_gallery_watch (image_id,user_id) VALUES(?,2)', photo)
+        f.config('num_images', 2)
+        return f.visit(root), album, child, photo, first, second
+
+    def test_personal_subalbum_late_unlink_failure_keeps_parent_and_warns_member(self):
+        with fresh(self.template) as f:
+            service = f.board / 'ext/phpbbgallery/core/file/file.php'
+            source = service.read_text()
+            marker = 'namespace phpbbgallery\\core\\file;'
+            self.assertEqual(source.count(marker), 1)
+            service.write_text(source.replace(marker, marker + r"""
+                function unlink($path) {
+                    return basename($path) === 'Second.jpg' ? false : \unlink($path);
+                }
+            """))
+            page, album, child, _, first, second = self.personal_tree(f)
+            link = page.xpath(f'//a[contains(@href,"action=delete") and contains(@href,"album_id={child}")]/@href')[0]
+            doc = confirm(f, f.visit(link))
+            self.assertIn('Please contact the board administrator', doc.text_content())
+            self.assertNotIn('Albums successful deleted', doc.text_content())
+            self.assertEqual(f.sql('SELECT album_id,left_id,right_id FROM g_gallery_albums').fetchall(), [(album, 1, 2)])
+            self.assertEqual(f.sql('SELECT image_album_id FROM g_gallery_images').fetchall(), [(album,)])
+            self.assertEqual(f.sql('SELECT personal_album_id,user_images FROM g_gallery_users WHERE user_id=2').fetchone(),
+                             (album, 1))
+            self.assertTrue(first.exists() and second.exists())
+            log = f.value("SELECT description FROM g_gallery_log WHERE log_action='file_delete_failed'")
+            self.assertIn('source/Second.jpg', json.loads(log)[1])
+
+    def test_personal_deletion_failed_photo_removal_preserves_the_whole_tree(self):
+        with fresh(self.template) as f:
+            page, album, child, photo, first, second = self.personal_tree(f)
+            link = page.xpath(f'//a[contains(@href,"action=delete") and contains(@href,"album_id={album}")]/@href')[0]
+
+            def snapshot():
+                return ([f.sql(f'SELECT * FROM g_gallery_{name} ORDER BY 1').fetchall()
+                         for name in ('images', 'albums', 'watch')],
+                        f.sql('SELECT personal_album_id,user_images FROM g_gallery_users WHERE user_id=2').fetchone(),
+                        f.value('SELECT pf_gallery_palbum FROM g_profile_fields_data WHERE user_id=2'),
+                        f.value("SELECT config_value FROM g_config WHERE config_name='phpbb_gallery_num_images'"),
+                        first.read_bytes(), second.read_bytes())
+
+            before = snapshot()
+            # Neither a skipped photo nor a skipped child album can leave a partial deletion.
+            for table, field, key in [('images', 'image_id', photo), ('albums', 'album_id', child)]:
+                with self.subTest(skipped=table):
+                    f.sql(f"""CREATE TRIGGER skip_child BEFORE DELETE ON g_gallery_{table}
+                              WHEN OLD.{field}={key} BEGIN SELECT RAISE(IGNORE); END""")
+                    doc = confirm(f, f.visit(link))
+                    f.sql('DROP TRIGGER skip_child')
+                    self.assertNotIn('Albums successful deleted', doc.text_content())
+                    self.assertEqual(snapshot(), before)
+            with denied_access(f.source):
+                doc = confirm(f, f.visit(link))
+                self.assertIn('Check the file permissions', doc.text_content())
+            self.assertEqual(snapshot(), before)
+            doc = confirm(f, f.visit(link))
+            self.assertIn('Albums successful deleted', doc.text_content())
+            self.assertFalse(first.exists() or second.exists())
+            for table in ('albums', 'images', 'watch'):
+                self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_' + table), 0)
+            self.assertEqual(f.sql('SELECT personal_album_id,user_images FROM g_gallery_users WHERE user_id=2').fetchone(),
+                             (0, 0))
+            self.assertEqual(f.value('SELECT pf_gallery_palbum FROM g_profile_fields_data WHERE user_id=2'), '')
+            self.assertEqual(f.value("SELECT config_value FROM g_config WHERE config_name='phpbb_gallery_num_images'"), '0')
+
     def test_personal_directory_filters_and_pagination(self):
         with fresh(self.template) as f:
             f.config('pegas_index_album', 0)
@@ -153,6 +231,14 @@ class ReviewFollowupTest(unittest.TestCase):
                 return page
 
             root = 'app.php/gallery/users?first_char='
+            for invalid in ('ab', '%25'):
+                with self.subTest(invalid=invalid):
+                    page = check_page(root + invalid, '7days')
+                    links = page.xpath('//div[contains(@class,"pagination")]//a[contains(@href,"gallery/users")]/@href')
+                    self.assertTrue(links)
+                    self.assertFalse(any('first_char' in link for link in links))
+                    second = next(link for link in links if 'gallery/users/2' in link)
+                    check_page(second, 'admin')
             check_page(root + 'a', 'admin')
             check_page(root + 'other', '7days')
             page = check_page(root + 'Z', 'Zita')

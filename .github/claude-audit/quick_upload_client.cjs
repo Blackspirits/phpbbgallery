@@ -12,13 +12,19 @@ async function run(phpbb, gallery) {
     const browser = await chromium.launch({executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome'});
     try {
         const page = await browser.newPage({offline: true, serviceWorkers: 'block'});
-        await page.setContent('<form id="postform"><div id="covverall"><div class="files"></div></div></form>' +
-            '<div id="outputTarget"><div class="inner"><div class="containuploads"></div></div></div>');
+        // Use the real multipart XHR path with an intercepted origin. No network access.
+        const origin = 'https://gallery.test';
+        await page.route(origin + '/', route => route.fulfill({contentType: 'text/html', body:
+            '<form id="postform"><div id="covverall"><div class="files"></div></div></form>' +
+            '<div id="outputTarget"><div class="inner"><div class="containuploads"></div></div></div>'}));
+        await page.goto(origin + '/');
         await page.addScriptTag({path: path.join(directory, jquery)});
         for (const [, file] of footer.matchAll(/INCLUDEJS @phpbbgallery_core\/(js\/[^ ]+)/g)) {
             await page.addScriptTag({path: path.join(template, file)});
         }
-        await page.addScriptTag({content: footer.split('<script>')[1].split('</script>')[0]});
+        const script = footer.split('<script>')[1].split('</script>')[0]
+            .replace('{S_ALBUM_ACTION}', '/upload').replace('{LA_NO_IMAGES_FOUND}', 'No images found.');
+        await page.addScriptTag({content: script});
         await page.waitForFunction(() => $('#covverall').fileupload('instance'));
         await page.evaluate(() => {
             const widget = $('#covverall').fileupload('instance');
@@ -38,20 +44,46 @@ async function run(phpbb, gallery) {
         assert.equal(await rows.locator('.preview img').count(), 4);
         assert.deepEqual(await rows.locator('.name a').evaluateAll(links => links.map(a => a.hash)), ['#A', '#B', '#C', '#D']);
         console.log('Quick upload rendered four linked photos and one error in the original ZIP order.');
-        // phpBB sends an AJAX notice when the last free slot was taken after opening the form.
-        await page.evaluate(() => {
-            const widget = $('#covverall').fileupload('instance');
-            for (const message of ['Album quota reached.<br />Please contact the administrator.',
-                                   'No more than <strong>1</strong> image.']) {
-                const context = $('<div>').appendTo('.containuploads');
-                widget._trigger('done', null, {context, result: {MESSAGE_TEXT: message, S_USER_NOTICE: true}});
-            }
+        // A phpBB notice, an empty payload and an HTTP failure use different widget paths.
+        const responses = [
+            {json: {MESSAGE_TEXT: 'Album quota reached.<br />Please contact the administrator.', S_USER_NOTICE: true}},
+            {json: {MESSAGE_TEXT: 'No more than <strong>1</strong> image.', S_USER_NOTICE: true}},
+            {json: {MESSAGE_TEXT: 'Quota &amp; limits.<br><a href="/help">Help &lt;here&gt;</a>'}},
+            {json: {files: []}},
+            {status: 503, body: 'Unavailable'}
+        ];
+        const uploads = [];
+        await page.route(origin + '/upload', async route => {
+            const req = route.request();
+            uploads.push([req.method(), req.headers()['content-type'], req.postDataBuffer().toString()]);
+            await route.fulfill(responses[uploads.length - 1] || {status: 500});
         });
-        await rows.nth(6).waitFor({timeout: 3000});
-        assert.equal(await rows.nth(5).locator('.error').textContent(), 'Album quota reached. Please contact the administrator.');
-        assert.equal(await rows.nth(6).locator('.error').textContent(), 'No more than 1 image.');
+        const errors = [];
+        for (let i = 0; i < responses.length; i++) {
+            await page.evaluate(n => {
+                const file = new File(['contents'], 'entry' + n + '.zip', {type: 'application/zip'});
+                $('#covverall').fileupload('add', {files: [file]});
+            }, i);
+            const error = rows.nth(5 + i).locator('.error');
+            await error.waitFor({timeout: 5000});
+            errors.push(await error.textContent());
+            assert.equal(await error.locator('*').count(), 0);
+        }
+        assert.equal(uploads.length, responses.length);
+        uploads.forEach(([method, type, body], i) => {
+            assert.equal(method, 'POST');
+            assert.match(type, /^multipart\/form-data;/);
+            assert.ok(body.includes('filename="entry' + i + '.zip"'));
+        });
+        assert.deepEqual(errors.slice(0, 4), [
+            'Album quota reached. Please contact the administrator.',
+            'No more than 1 image.',
+            'Quota & limits. Help <here>',
+            'No images found.'
+        ]);
+        assert.match(errors[4], /Service Unavailable|error/i);
         assert.equal(await rows.locator('.name a').count(), 4);
-        console.log('Album and member quota notices displayed.');
+        console.log('Album and member quota notices displayed. Plain-text notices, empty result and failed XHR verified.');
     } finally {
         await browser.close();
     }

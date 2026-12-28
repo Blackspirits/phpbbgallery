@@ -403,7 +403,7 @@ class moderate
 	}
 
 	/** Return the actual removals by ID for moderation logs and confirmation messages. */
-	public function delete_images($images, $files, $album_id, &$removed = null, $pending_only = false)
+	public function delete_images($images, $files, $album_id, &$removed = null, $pending_only = false, &$error = null)
 	{
 		$removed = array();
 		$images = $this->image->get_image_ids_by_album($images, $album_id);
@@ -426,6 +426,6 @@ class moderate
 				}
 				$service->delete_images($deleted);
 			}
-		}, $removed, $pending_only);
+		}, $removed, $pending_only, $error);
 	}
 }

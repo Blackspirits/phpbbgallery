@@ -700,9 +700,10 @@ class manage
 	 * @param string $action_subalbums
 	 * @param int $images_to_id
 	 * @param int $subalbums_to_id
+	 * @param callable|null $update_profile UCP profile changes to include in the transaction instead of logging an ACP action
 	 * @return array
 	 */
-	public function delete_album($album_id, $action_images = 'delete', $action_subalbums = 'delete', $images_to_id = 0, $subalbums_to_id = 0)
+	public function delete_album($album_id, $action_images = 'delete', $action_subalbums = 'delete', $images_to_id = 0, $subalbums_to_id = 0, ?callable $update_profile = null)
 	{
 		// Defer irreversible file removal until the entire branch has committed.
 		$pending_files = array();
@@ -712,11 +713,7 @@ class manage
 		}
 		try
 		{
-			$errors = $this->delete_album_tree($album_id, $action_images, $action_subalbums, $images_to_id, $subalbums_to_id, $pending_files);
-			if (!$errors && $pending_files && !$this->gallery_image->can_delete_files($pending_files))
-			{
-				$errors = array($this->language->lang('ALBUM_DELETE_FILES_DENIED'));
-			}
+			$errors = $this->delete_album_tree($album_id, $action_images, $action_subalbums, $images_to_id, $subalbums_to_id, $pending_files, $update_profile);
 			if (!$errors && !$this->db->sql_transaction('commit'))
 			{
 				$errors = array($this->language->lang('FORM_INVALID'));
@@ -771,7 +768,7 @@ class manage
 		return array();
 	}
 
-	private function delete_album_tree($album_id, $action_images, $action_subalbums, $images_to_id, $subalbums_to_id, &$pending_files)
+	private function delete_album_tree($album_id, $action_images, $action_subalbums, $images_to_id, $subalbums_to_id, &$pending_files, $update_profile)
 	{
 		$album_data = $this->gallery_album->get_info($album_id);
 		$errors = array();
@@ -876,11 +873,16 @@ class manage
 			$this->db->sql_query($sql);
 		}
 
-		$diff = sizeof($album_ids) * 2;
 		$sql = 'DELETE FROM ' . $this->albums_table . '
-			WHERE ' . $this->db->sql_in_set('album_id', $album_ids);
-		$this->db->sql_query($sql);
+			WHERE album_user_id = ' . (int) $this->user_id . '
+				AND ' . $this->db->sql_in_set('album_id', $album_ids);
+		if (!$this->db->sql_query($sql) || (int) $this->db->sql_affectedrows() !== count($album_ids))
+		{
+			// A partial removal would leave a broken branch and incorrect positions.
+			return array($this->language->lang('FORM_INVALID'));
+		}
 
+		$diff = count($album_ids) * 2;
 		// Resync tree
 		$sql = 'UPDATE ' . $this->albums_table . '  
 			SET right_id = right_id - ' . (int) $diff . '
@@ -893,6 +895,17 @@ class manage
 			WHERE left_id > ' . (int) $album_data['right_id']. '
 				AND album_user_id = ' . (int) $this->user_id;
 		$this->db->sql_query($sql);
+
+		if ($pending_files && !$this->gallery_image->can_delete_files($pending_files))
+		{
+			return array($this->language->lang('ALBUM_DELETE_FILES_DENIED'));
+		}
+		$this->gallery_auth->set_user_permissions('all', '');
+		if ($update_profile)
+		{
+			$update_profile($album_ids, $album_data['parent_id']);
+			return array();
+		}
 
 		$log_action = implode('_', array($log_action_images, $log_action_albums));
 
@@ -938,7 +951,6 @@ class manage
 			break;
 		}
 
-		$this->gallery_auth->set_user_permissions('all', '');
 		return $errors;
 	}
 

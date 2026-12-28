@@ -55,10 +55,16 @@ class cache
 			return $this->albums;
 		}
 
-		// Never publish an uncommitted tree, nor reuse a snapshot while modifying it.
-		if ($transaction || ($albums = $this->phpbb_cache->get('_albums')) === false)
+		// Read the generation after the snapshot. A slow writer can put an old
+		// tree back after invalidation, even before it gets to recheck its write.
+		$cached = $transaction ? false : $this->phpbb_cache->get('_albums');
+		$generation = $this->phpbb_cache->get('_albums_generation');
+		if (isset($cached['generation'], $cached['albums']) && $generation === $cached['generation'])
 		{
-			$generation = $this->phpbb_cache->get('_albums_generation');
+			$albums = $cached['albums'];
+		}
+		else
+		{
 			$sql = 'SELECT a.album_id, a.parent_id, a.album_name, a.album_type, a.left_id, a.right_id, a.album_user_id, a.display_in_rrc, a.album_auth_access
 				FROM ' . $this->table_albums. ' a
 				LEFT JOIN ' . USERS_TABLE . ' u
@@ -86,11 +92,11 @@ class cache
 			{
 				return $albums;
 			}
-			$this->phpbb_cache->put('_albums', $albums);
-			// Close the race if the writer invalidated the tree during the cache write.
+			$this->phpbb_cache->put('_albums', array('generation' => $generation, 'albums' => $albums));
+			// A later reader may already have published a valid tree. Leave
+			// the shared slot alone, but do not retain this stale snapshot.
 			if ($generation !== $this->phpbb_cache->get('_albums_generation'))
 			{
-				$this->phpbb_cache->destroy('_albums');
 				return $albums;
 			}
 		}

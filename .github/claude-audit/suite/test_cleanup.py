@@ -3,8 +3,10 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
+import lab
 from lab import denied_access, fresh, image, install
 from web import choices, confirm, import_form, queue
 
@@ -17,6 +19,8 @@ class CleanupTest(unittest.TestCase):
         cls.template = install(Path(directory.name))
 
     def setUp(self):
+        if self._testMethodName == 'test_replacement_without_hard_links_preserves_both_files':
+            self.enterContext(patch.object(lab, 'PHP', [*lab.PHP, '-d', 'disable_functions=link']))
         self.f = self.enterContext(fresh(self.template, debug=True))
         with (self.f.board.parent / 'debug.php').open('a') as debug:
             debug.write("\nif (is_file(__DIR__ . '/race.php')) require __DIR__ . '/race.php';")
@@ -257,6 +261,12 @@ class CleanupTest(unittest.TestCase):
         self.assertNotIn('No eligible items', result.text_content())
 
     def test_replacement_at_source_removal_is_preserved(self):
+        self.check_late_replacement(links=True)
+
+    def test_replacement_without_hard_links_preserves_both_files(self):
+        self.check_late_replacement(links=False)
+
+    def check_late_replacement(self, links):
         f = self.f
         source = f.source / 'replace.jpg'
         image(source)
@@ -287,8 +297,14 @@ class CleanupTest(unittest.TestCase):
         self.assertEqual(f.status, 200)
         self.assertTrue(result.xpath('//*[contains(@class,"errorbox")]'))
         self.assertIn('recovered-', result.text_content())
-        self.assertEqual(source.read_bytes(), b'edited')
-        self.assertIn(data, [p.read_bytes() for p in f.inbox.glob('*.jpg')])
+        if links:
+            self.assertEqual(source.read_bytes(), b'edited')
+            self.assertIn(data, [p.read_bytes() for p in f.inbox.glob('*.jpg')])
+        else:
+            self.assertFalse(source.exists())
+            recovered, = f.source.glob('recovered-*.jpg')
+            self.assertEqual(recovered.read_bytes(), b'edited')
+            self.assertEqual((f.inbox / source.name).read_bytes(), data)
 
     def test_scans_offer_only_completed_uploads(self):
         f = self.f
@@ -409,6 +425,27 @@ class CleanupTest(unittest.TestCase):
             self.assertEqual(f.sql('SELECT image_user_id,image_username FROM g_gallery_images').fetchone(), expected)
             self.assertEqual('Guest' in doc.text_content(), not username)
 
+    def test_prune_rejects_invalid_tokens_and_dates_before_confirmation(self):
+        f = self.f
+        key, path = f.photo(self.album, 'Keep')
+        before = path.read_bytes()
+        fields = {'prune_album_ids[]': [self.album], 'prune': 'Prune', 'prune_time_check': 1}
+        for date, token in [('2032-02-29', 'invalid'), ('2030-02-31', None),
+                            ('2030-01-02suffix', None), ('0030-01-02', None)]:
+            with self.subTest(date=date):
+                change = {'form_token': token} if token else {}
+                doc = f.submit(self.form(), prune_time=date, **fields, **change)
+                self.assertEqual(f.status, 200)
+                self.assertTrue(doc.xpath('//*[contains(@class,"errorbox")]'))
+                self.assertFalse(doc.xpath('//input[@name="confirm"]'))
+                self.assertIn('submitted form was invalid' if token else 'No search pattern', doc.text_content())
+                self.assertEqual(f.sql('SELECT image_id FROM g_gallery_images').fetchall(), [(key,)])
+                self.assertEqual(path.read_bytes(), before)
+        valid = f.submit(self.form(), prune_time='2032-02-29', **fields)
+        self.assertTrue(valid.xpath('//input[@name="confirm"]'))
+        confirm(f, valid, accept=False)
+        self.assertEqual(path.read_bytes(), before)
+
     def test_prune_scopes_multiple_albums_and_keeps_other_photos(self):
         f = self.f
         second = f.album('Second', left=3, right=4)
@@ -437,9 +474,31 @@ class CleanupTest(unittest.TestCase):
         _, path = f.photo(current, 'Published')
         _, unfinished = f.photo(current, 'Unfinished', status=3)
         f.purge()
+        # A concurrent reader can publish the old tree after the ACP has
+        # invalidated it. Replay that write from a separate phpBB process.
+        def visible(replay):
+            result = lab.php(f.board, '-r', """
+                require '../debug.php';
+                define('IN_PHPBB', true);
+                $phpbb_root_path = './';
+                $phpEx = 'php';
+                require 'common.php';
+                if ($argv[1]) {
+                    $cache->put('_albums', $cache->get('_snapshot'));
+                }
+                $tree = $phpbb_container->get('phpbbgallery.core.cache')->get_albums();
+                if (!$argv[1]) {
+                    $cache->put('_snapshot', $cache->get('_albums'));
+                }
+                echo implode(',', array_keys($tree));
+            """, str(int(replay)))
+            return set(map(int, result.stdout.split(',')))
+
+        self.assertEqual(visible(False), {self.album, previous, current})
         doc = self.request_delete(self.form(), **{'personal_bad[]': [2]})
         confirm(f, doc)
         self.assertEqual(f.status, 200)
+        self.assertEqual(visible(True), {self.album, previous})
         self.assertFalse(path.exists() or unfinished.exists())
         self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 0)
         self.assertEqual(f.value('SELECT personal_album_id FROM g_gallery_users WHERE user_id=2'), 0)

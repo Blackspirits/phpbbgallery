@@ -94,11 +94,15 @@
 			$('#outputTarget').removeClass('hidden');
 		});
 		$('#covverall').bind('fileuploaddone', function (e, data) {
-			// phpBB sends an AJAX notice instead of a file list when a quota is reached.
-			if (data.result && !data.result.files && typeof data.result.MESSAGE_TEXT === 'string') {
-				var notice = data.result.MESSAGE_TEXT.replace(/<br\s*\/?>/gi, ' ').replace(/<\/?strong>/gi, '');
-				// The download template expects HTML. Keep the notice itself plain text.
-				data.result.files = [{error: $('<div>').text(notice).html()}];
+			// A quota notice uses phpBB's MESSAGE_TEXT instead of a list of files.
+			if (data.result && typeof data.result === 'object' && (!Array.isArray(data.result.files) || !data.result.files.length)) {
+				// Decode entities in an inert template. Only pass escaped text to the download template.
+				var notice = document.createElement('template');
+				if (typeof data.result.MESSAGE_TEXT === 'string') {
+					notice.innerHTML = data.result.MESSAGE_TEXT.replace(/<br\s*\/?>/gi, ' ');
+				}
+				var message = notice.content.textContent.trim() || '{LA_NO_IMAGES_FOUND}';
+				data.result.files = [{error: $('<div>').text(message).html()}];
 			}
 			// A ZIP has one upload row but can return several photos and errors.
 			// The upload widget replaces one context element per result, in order.

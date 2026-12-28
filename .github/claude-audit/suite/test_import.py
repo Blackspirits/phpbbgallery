@@ -227,20 +227,70 @@ class ImportTest(unittest.TestCase):
         f.visit(one)
         self.assert_counts(2)
 
+    def test_unavailable_directory_offers_retry_and_preserves_a_pending_batch(self):
+        f = self.f
+        path = f.inbox / 'queued.jpg'
+        image(path)
+        original = path.read_bytes()
+
+        def unavailable(doc):
+            self.assertEqual(f.status, 200)
+            self.assertTrue(doc.xpath('//*[contains(@class,"errorbox")]'))
+            self.assertIn('Could not read the import directory', doc.text_content())
+            self.assertIsNone(redirect(doc))
+            self.assertNotIn('FilesystemIterator', doc.text_content())
+            self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 0)
+
+        form = import_form(f)
+        with denied_access(f.inbox, read=True):
+            # Write access without directory read access must not create an
+            # album or a batch from a previously opened form.
+            f.inbox.chmod(0o300)
+            unavailable(f.submit(form, **{'images[]': [path.name], 'users_pega': '1', 'submit': 'Submit'}))
+        self.assertEqual(list(f.inbox.glob('*.json')), [])
+        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_albums'), 0)
+
+        link, _ = queue(f, import_form(f), [path.name])
+        checkpoint, = f.inbox.glob('*.json')
+        initial = checkpoint.read_bytes()
+        offline = f.inbox.with_name('offline')
+        f.inbox.rename(offline)
+        try:
+            with self.subTest(case='missing'):
+                unavailable(f.acp('acpimport', 'import_images'))
+                self.assertFalse(f.inbox.exists())
+        finally:
+            offline.rename(f.inbox)
+        with self.subTest(case='unreadable'), denied_access(f.inbox, read=True):
+            unavailable(f.acp('acpimport', 'import_images'))
+        with self.subTest(case='resume'), denied_access(f.inbox, read=True):
+            f.inbox.chmod(0o300)
+            unavailable(f.visit(link))
+        self.assertEqual(checkpoint.read_bytes(), initial)
+        self.assertEqual(path.read_bytes(), original)
+        f.visit(link)
+        self.assert_counts(1)
+
     def test_unwritable_progress_does_not_start_or_repeat_work(self):
         f = self.f
         names = [f'{n}.jpg' for n in range(11)]
         for name in names:
             image(f.inbox / name)
-        with denied_access(f.inbox):
-            self.assertEqual(queue(f, import_form(f), names), (None, False))
+
+        def assert_failure(doc):
             self.assertEqual(f.status, 200)
+            self.assertTrue(doc.xpath('//*[contains(@class,"errorbox")]'))
+            self.assertIn('Could not save the import. Check the import directory and try again.', doc.text_content())
+            self.assertNotIn('successfully created', doc.text_content())
+            self.assertIsNone(redirect(doc))
+            self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 0)
+
+        with denied_access(f.inbox):
+            assert_failure(f.submit(import_form(f), **{'images[]': names, 'users_pega': '1', 'submit': 'Submit'}))
             self.assertEqual(list(f.inbox.glob('*.json')), [])
         link, _ = queue(f, import_form(f), names)
         with denied_access(f.inbox):
-            self.assertIsNone(redirect(f.visit(link)))
-            self.assertEqual(f.status, 200)
-            self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 0)
+            assert_failure(f.visit(link))
         finish = redirect(f.visit(link))
         f.visit(finish)
         self.assert_counts(11)

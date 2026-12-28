@@ -71,6 +71,8 @@ class main_module
 			{
 				trigger_error($user->lang('NO_USER') . adm_back_link($this->u_action), E_USER_WARNING);
 			}
+			// A stale form must not create an album or a batch in an unreadable folder.
+			$this->open_import_directory();
 			if (!is_writable($gallery_url->path('import')))
 			{
 				trigger_error($user->lang('IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
@@ -139,17 +141,37 @@ class main_module
 		));
 	}
 
+	/** Never treat an offline directory as an empty list of originals. */
+	private function open_import_directory()
+	{
+		global $gallery_url, $user;
+
+		$directory = $gallery_url->path('import');
+		if (DIRECTORY_SEPARATOR === '\\' || is_executable($directory))
+		{
+			try
+			{
+				return new \FilesystemIterator($directory);
+			}
+			catch (\UnexpectedValueException $e)
+			{
+				// Listing the directory can still fail after the search permission check.
+			}
+		}
+
+		trigger_error($user->lang('IMPORT_DIR_UNAVAILABLE') . adm_back_link($this->u_action), E_USER_WARNING);
+	}
+
 	/**
 	 * Resolve selections against the actual directory entries. Preserve the bytes of
 	 * legacy and decomposed filenames even when phpBB normalises submitted UTF-8.
 	 */
 	private function import_files()
 	{
-		global $gallery_url, $gallery_config;
+		global $gallery_config;
 
-		$directory = $gallery_url->path('import');
 		$files = array();
-		foreach (new \FilesystemIterator($directory) as $entry)
+		foreach ($this->open_import_directory() as $entry)
 		{
 			$extension = strtolower(rtrim($entry->getExtension()));
 			$extension = ($extension === 'jpeg') ? 'jpg' : $extension;

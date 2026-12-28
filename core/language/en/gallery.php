@@ -202,6 +202,7 @@ $lang = array_merge($lang, array(
 	'NOT_ALLOWED_FILE_TYPE' => 'This file type is not allowed',
 	'NOT_RATED'             => 'not rated',
 
+	'GALLERY_DELETE_FILES_REMAIN' => 'The images were deleted from the gallery, but some files could not be removed from disk. Please contact the board administrator.',
 	'NO_WRITE_ACCESS' => 'The upload directory is missing or phpBB has no write access to it.<br>Please contact the board admin!',
 
 	'ORDER'              => 'Order',

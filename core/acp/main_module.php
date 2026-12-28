@@ -594,13 +594,20 @@ class main_module
 			FROM ' . $images_table . '
 			WHERE image_id > ' . (int) $after . ' AND image_id <= ' . (int) $end . '
 			ORDER BY image_id ASC';
-		$result = $db->sql_query_limit($sql, 250);
+		// Read one extra ID to distinguish a full last page from an unfinished scan
+		// even when the previous highest ID has been deleted.
+		$limit = 250;
+		$result = $db->sql_query_limit($sql, $limit + 1);
 		$rows = $db->sql_fetchrowset($result);
 		$db->sql_freeresult($result);
 
 		$locations = array('filesize_upload' => 'upload', 'filesize_medium' => 'medium', 'filesize_cache' => 'thumbnail');
-		foreach ($rows as $row)
+		foreach ($rows as $index => $row)
 		{
+			if ($index && ($index === $limit || !still_on_time()))
+			{
+				return $after;
+			}
 			$after = (int) $row['image_id'];
 			$changes = array();
 			foreach ($locations as $column => $location)
@@ -627,12 +634,8 @@ class main_module
 					WHERE image_id = ' . (int) $after;
 				$db->sql_query($sql);
 			}
-			if (!still_on_time())
-			{
-				return $after;
-			}
 		}
 
-		return count($rows) < 250 ? $end : $after;
+		return $end;
 	}
 }

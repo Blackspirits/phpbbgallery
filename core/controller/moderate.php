@@ -192,6 +192,19 @@ class moderate
 		return $groups;
 	}
 
+	/** A zero count is a valid no-op. A quota refusal and a failed query are not. */
+	private function check_status_result($changed)
+	{
+		if ($changed === false)
+		{
+			trigger_error('ALBUM_REACHED_QUOTA');
+		}
+		if ($changed === null)
+		{
+			trigger_error($this->language->lang('SQL_ERROR_OCCURRED', '', ''));
+		}
+	}
+
 	/**
 	 * Index Controller
 	 *    Route: gallery/moderate
@@ -294,54 +307,58 @@ class moderate
 			$image_groups = $this->get_authorized_image_groups($submitted_ids, 'm_status', $album_id, $album_names);
 			if (confirm_box(true))
 			{
-				$count = 0;
-				if ($action == 'approve')
+				if ($action == 'approve' || $action == 'disapprove')
 				{
-					$quota_warnings = array();
-					foreach ($image_groups as $source_album_id => $approve_array)
+					$count = 0;
+					$warnings = array();
+					foreach ($image_groups as $source_album_id => $selection)
 					{
-						$changed = $this->image->approve_images($approve_array, $source_album_id);
-						if ($changed === false)
+						$error = null;
+						if ($action == 'approve')
 						{
-							if (count($image_groups) === 1)
+							$changed = $this->image->approve_images($selection, $source_album_id);
+							if (is_int($changed))
 							{
-								trigger_error('ALBUM_REACHED_QUOTA');
+								$this->album->update_info($source_album_id);
+								$count += $changed;
 							}
-							// Each album commits separately. Report its quota without
-							// hiding earlier approvals or skipping the remaining albums.
-							$quota_warnings[] = '<strong>' . utf8_htmlspecialchars(htmlspecialchars_decode($album_names[$source_album_id])) .
-								'</strong><br />' . $this->language->lang('ALBUM_REACHED_QUOTA');
-							continue;
+							else
+							{
+								$error = $changed === false ? 'ALBUM_REACHED_QUOTA' : 'SQL_ERROR_OCCURRED';
+							}
 						}
-						$this->album->update_info($source_album_id);
-						$count += $changed;
+						else
+						{
+							$success = $this->moderate->delete_images($selection, array(), $source_album_id, $removed, true, $failure);
+							// Removed rows are committed even if the disk operation failed.
+							foreach ($removed as $name)
+							{
+								$this->gallery_log->add_log('moderator', 'disapprove', $source_album_id, 0, array('LOG_GALLERY_DISAPPROVED', $name));
+							}
+							$count += count($removed);
+							if (!$success)
+							{
+								$error = $failure;
+							}
+						}
+
+						if ($error)
+						{
+							$warning = $this->language->lang($error, '', '');
+							if (count($image_groups) === 1 && !$count)
+							{
+								trigger_error($warning);
+							}
+							$warnings[] = '<strong>' . utf8_htmlspecialchars(htmlspecialchars_decode($album_names[$source_album_id])) .
+								'</strong><br />' . $warning;
+						}
 					}
 
-					$message = $this->language->lang('WAITING_APPROVED_IMAGE', $count);
-					if ($quota_warnings)
+					$message = $this->language->lang($action == 'approve' ? 'WAITING_APPROVED_IMAGE' : 'WAITING_DISAPPROVED_IMAGE', $count);
+					if ($warnings)
 					{
-						trigger_error($message . '<br /><br />' . implode('<br /><br />', $quota_warnings));
+						trigger_error($message . '<br /><br />' . implode('<br /><br />', $warnings));
 					}
-					$this->url->meta_refresh(3, $back_link);
-					trigger_error($message);
-				}
-				if ($action == 'disapprove')
-				{
-					foreach ($image_groups as $source_album_id => $delete_array)
-					{
-						$success = $this->moderate->delete_images($delete_array, array(), $source_album_id, $removed, true);
-						// Committed removals still need a log if deleting the files failed afterwards.
-						foreach ($removed as $name)
-						{
-							$this->gallery_log->add_log('moderator', 'disapprove', $source_album_id, 0, array('LOG_GALLERY_DISAPPROVED', $name));
-						}
-						if (!$success)
-						{
-							trigger_error('NO_WRITE_ACCESS');
-						}
-						$count += count($removed);
-					}
-					$message = $this->language->lang('WAITING_DISAPPROVED_IMAGE', $count);
 					$this->url->meta_refresh(3, $back_link);
 					trigger_error($message);
 				}
@@ -569,40 +586,38 @@ class moderate
 				{
 					case 'approve':
 						$changed = $this->image->approve_images($actions_array, $album_id);
-						if ($changed === false)
-						{
-							trigger_error('ALBUM_REACHED_QUOTA');
-						}
+						$this->check_status_result($changed);
 						$this->album->update_info($album_id);
 						$message = $this->language->lang('WAITING_APPROVED_IMAGE', $changed);
 					break;
 
 					case 'unapprove':
 						$changed = $this->image->unapprove_images($actions_array, $album_id);
+						$this->check_status_result($changed);
 						$this->album->update_info($album_id);
 						$message = $this->language->lang('WAITING_UNAPPROVED_IMAGE', $changed);
 					break;
 
 					case 'lock':
 						$changed = $this->image->lock_images($actions_array, $album_id);
-						if ($changed === false)
-						{
-							trigger_error('ALBUM_REACHED_QUOTA');
-						}
+						$this->check_status_result($changed);
 						$this->album->update_info($album_id);
 						$message = $this->language->lang('WAITING_LOCKED_IMAGE', $changed);
 					break;
 
 					case 'delete':
-						if (!$this->moderate->delete_images($actions_array, array(), $album_id, $removed))
+						if (!$this->moderate->delete_images($actions_array, array(), $album_id, $removed, false, $error))
 						{
-							trigger_error('NO_WRITE_ACCESS');
+							trigger_error($this->language->lang($error, '', ''));
 						}
 						$message = $this->language->lang('DELETED_IMAGES', count($removed));
 					break;
 
 					case 'move':
-						$this->image->move_image($actions_array, $moving_target, $album_id);
+						if (!$this->image->move_image($actions_array, $moving_target, $album_id))
+						{
+							trigger_error($this->language->lang('SQL_ERROR_OCCURRED', '', ''));
+						}
 						$this->album->update_info($album_id);
 						$this->album->update_info($moving_target);
 						$message = $this->language->lang('MOVED_IMAGES', count($actions_array));
@@ -828,10 +843,7 @@ class moderate
 			$notify_poster = ($action == 'approve' && $np);
 			$image_id_ary = array($image_id);
 			$changed = $this->image->approve_images($image_id_ary, $album_data['album_id']);
-			if ($changed === false)
-			{
-				trigger_error('ALBUM_REACHED_QUOTA');
-			}
+			$this->check_status_result($changed);
 			$this->album->update_info($album_data['album_id']);
 			// So we need to see if there are still unapproved images in the album
 			$this->notification_helper->read('approval', $album_data['album_id']);
@@ -887,9 +899,10 @@ class moderate
 		if (confirm_box(true))
 		{
 			$image_id_ary = array($image_id);
-			$this->image->unapprove_images($image_id_ary, $album_data['album_id']);
+			$changed = $this->image->unapprove_images($image_id_ary, $album_data['album_id']);
+			$this->check_status_result($changed);
 			// To DO - add notification
-			$message = sprintf($this->language->lang('WAITING_UNAPPROVED_IMAGE', 1));
+			$message = $this->language->lang('WAITING_UNAPPROVED_IMAGE', $changed);
 			meta_refresh($meta_refresh_time, $image_backlink);
 			trigger_error($message);
 		}
@@ -941,7 +954,10 @@ class moderate
 			if (confirm_box(true))
 			{
 				$target = array($image_id);
-				$this->image->move_image($target, $moving_target, $album_id);
+				if (!$this->image->move_image($target, $moving_target, $album_id))
+				{
+					trigger_error($this->language->lang('SQL_ERROR_OCCURRED', '', ''));
+				}
 				$message = sprintf($this->language->lang('IMAGES_MOVED', 1));
 				$this->album->update_info($album_id);
 				$this->album->update_info($moving_target);
@@ -994,10 +1010,7 @@ class moderate
 		{
 			$image_id_ary = array($image_id);
 			$changed = $this->image->lock_images($image_id_ary, $album_data['album_id']);
-			if ($changed === false)
-			{
-				trigger_error('ALBUM_REACHED_QUOTA');
-			}
+			$this->check_status_result($changed);
 			$this->album->update_info($album_data['album_id']);
 			$message = sprintf($this->language->lang('WAITING_LOCKED_IMAGE',$changed));
 			meta_refresh($meta_refresh_time, $image_backlink);

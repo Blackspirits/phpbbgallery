@@ -203,6 +203,7 @@ $lang = array_merge($lang, array(
 	'NOT_ALLOWED_FILE_TYPE' => 'Dit bestandstype is niet toegestaan',
 	'NOT_RATED'             => 'Niet beoordeeld',
 
+	'GALLERY_DELETE_FILES_REMAIN' => 'De afbeeldingen zijn uit de galerij verwijderd, maar sommige bestanden konden niet van de schijf worden verwijderd. Neem contact op met de beheerder.',
 	'NO_WRITE_ACCESS' => 'De upload map ontbreekt of phpBB heeft geen schrijfrechten.<br>Neem alstublieft contact op met de forumbeheerder!',
 
 	'ORDER'              => 'Volgorde',

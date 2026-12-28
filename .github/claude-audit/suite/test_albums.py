@@ -335,6 +335,7 @@ class AlbumTests(unittest.TestCase):
             first, path = f.photo(album, 'Missing')
             path.unlink()
             second, present = f.photo(album, 'Existing')
+            third, removed = f.photo(album, 'Deleted')
             f.sql('UPDATE g_gallery_images SET filesize_upload=17,filesize_medium=18,filesize_cache=19')
             query = 'SELECT filesize_upload,filesize_medium,filesize_cache FROM g_gallery_images WHERE image_id=?'
             f.login(acp=True)
@@ -343,12 +344,17 @@ class AlbumTests(unittest.TestCase):
             stop = f.board / 'pause-sizes'
             stop.touch()
             doc = confirm(f, doc)
-            stop.unlink()
             self.assertEqual(f.sql(query, first).fetchone(), (0, 0, 0))
             self.assertEqual(f.sql(query, second).fetchone(), (17, 18, 19))
             url = doc.xpath('//meta[@http-equiv="refresh"]/@content')[0].split('url=', 1)[1]
             self.assertIn('after=1', url)
+            # With the end ID now gone, the second deadline falls on the very
+            # last row. There should be no empty continuation to a third page.
+            f.sql('DELETE FROM g_gallery_images WHERE image_id=?', third)
+            removed.unlink()
             doc = f.visit('adm/index.php?' + urlsplit(url).query)
+            stop.unlink()
+            self.assertFalse(doc.xpath('//meta[@http-equiv="refresh"]'))
             self.assertTrue(doc.xpath('//form[@id="action_stats_form"]'))
             self.assertEqual(f.sql(query, second).fetchone(), (present.stat().st_size, 0, 0))
 
@@ -658,30 +664,34 @@ class AlbumTests(unittest.TestCase):
             self.assertEqual(f.value('SELECT album_images FROM g_gallery_albums'), 1)
             self.assertEqual(int(setting(f, 'num_images')), 1)
 
+    def refuse_unlink(self, f, path):
+        # Simulate the disk refusing unlink after the preflight and database commit.
+        service = f.board / 'ext/phpbbgallery/core/file/file.php'
+        source = service.read_text()
+        marker = 'namespace phpbbgallery\\core\\file;'
+        self.assertEqual(source.count(marker), 1)
+        service.write_text(source.replace(marker, marker + """
+            function unlink($path) {
+                if (basename($path) === '%s') {
+                    return false;
+                }
+                return \\unlink($path);
+            }
+        """ % path.name))
+
     def test_disapproval_logs_committed_removal_even_when_unlink_fails(self):
         with fresh(self.template) as f:
             album = f.album()
             f.role(album)
             f.sql('UPDATE g_gallery_roles SET m_status=1')
             photo, path = f.photo(album, 'Pending', status=0)
-            # Simulate the disk refusing unlink after the preflight and database commit.
-            service = f.board / 'ext/phpbbgallery/core/file/file.php'
-            source = service.read_text()
-            marker = 'namespace phpbbgallery\\core\\file;'
-            self.assertEqual(source.count(marker), 1)
-            service.write_text(source.replace(marker, marker + """
-                function unlink($path) {
-                    if (basename($path) === '%s') {
-                        return false;
-                    }
-                    return \\unlink($path);
-                }
-            """ % path.name))
+            self.refuse_unlink(f, path)
             f.login()
             route = f'app.php/gallery/moderate/album/{album}/approve'
             selection = {f'approval[{album}][]': photo, 'action[disapprove]': '1'}
             error = confirm(f, f.visit(route, selection))
-            self.assertIn('no write access', error.text_content())
+            self.assertIn('could not be removed', error.text_content())
+            self.assertIn('1 image disapproved', error.text_content())
             self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 0)
             self.assertTrue(path.is_file())
             logs = f.sql("SELECT album, description FROM g_gallery_log WHERE log_action='disapprove'").fetchall()
@@ -753,3 +763,173 @@ class AlbumTests(unittest.TestCase):
                                  {available: 1, full: 1})
                 self.assertEqual(int(setting(f, 'num_images')), 2)
                 self.assertEqual(f.value('SELECT user_images FROM g_gallery_users WHERE user_id=2'), 2)
+
+    def test_edit_moves_photo_and_metadata_together_or_keeps_both(self):
+        with fresh(self.template) as f:
+            album = f.album('Public')
+            personal = f.album('admin', left=3, right=4)
+            f.sql('UPDATE g_gallery_albums SET album_user_id=2 WHERE album_id=?', personal)
+            f.role(album)
+            f.sql('UPDATE g_gallery_roles SET m_move=1,m_edit=1')
+            f.sql("""INSERT OR REPLACE INTO g_gallery_users(user_id,user_permissions,user_images,personal_album_id)
+                     VALUES(2,'',1,?)""", personal)
+            key, path = f.photo(album, 'Original')
+            original = path.read_bytes()
+            f.login()
+            uri = f'app.php/gallery/image/{key}/edit'
+
+            def move():
+                form = f.visit(uri).get_element_by_id('postform')
+                return f.submit(form, **{'image_name[0]': 'Changed', 'move_to_personal': '1', 'submit': 'Submit'})
+
+            f.sql("INSERT INTO g_gallery_reports(report_image_id,report_album_id,report_note) VALUES(?,?,'note')", key, album)
+            for column, table, failure in (('image_album_id', 'images', 'IGNORE'),
+                                           ('image_album_id', 'images', "ABORT,'move refused'"),
+                                           ('report_album_id', 'reports', "ABORT,'report move refused'")):
+                with self.subTest(table=table, failure=failure):
+                    f.sql(f'''CREATE TRIGGER refused BEFORE UPDATE OF {column} ON g_gallery_{table}
+                              BEGIN SELECT RAISE({failure}); END''')
+                    page = move()
+                    f.sql('DROP TRIGGER refused')
+                    self.assertEqual(f.status, 200)
+                    self.assertIn('SQL error', page.text_content())
+                    self.assertEqual(f.sql('SELECT image_album_id,image_name FROM g_gallery_images').fetchone(),
+                                     (album, 'Original'))
+                    self.assertEqual(f.value("SELECT COUNT(*) FROM g_gallery_log WHERE log_action='move'"), 0)
+                    self.assertEqual(f.value('SELECT report_album_id FROM g_gallery_reports'), album)
+                    self.assertEqual(path.read_bytes(), original)
+            move()
+            self.assertEqual(f.sql('SELECT image_album_id,image_name FROM g_gallery_images').fetchone(),
+                             (personal, 'Changed'))
+            self.assertEqual(f.value('SELECT report_album_id FROM g_gallery_reports'), personal)
+            self.assertEqual(dict(f.sql('SELECT album_id,album_images FROM g_gallery_albums')), {album: 0, personal: 1})
+            self.assertEqual(f.value("SELECT COUNT(*) FROM g_gallery_log WHERE log_action='move'"), 1)
+
+    def test_single_delete_logs_removal_when_disk_fails_after_commit(self):
+        with fresh(self.template) as f:
+            album = f.album()
+            f.role(album)
+            f.sql('UPDATE g_gallery_roles SET m_delete=1')
+            key, path = f.photo(album, 'Artist', 3, 'Artist')
+            f.config('num_images', 1)
+            f.sql("INSERT OR REPLACE INTO g_gallery_users(user_id,user_permissions,user_images) VALUES(3,'',1)")
+            self.refuse_unlink(f, path)
+            f.login()
+            route = f'app.php/gallery/image/{key}/delete'
+            query = "SELECT album,image FROM g_gallery_log WHERE log_action='delete'"
+            with denied_access(f.source):
+                error = confirm(f, f.visit(route))
+            self.assertIn('no write access', error.text_content())
+            self.assertEqual(list(f.sql(query)), [])
+            self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 1)
+            error = confirm(f, f.visit(route))
+            self.assertTrue(path.is_file())
+            self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 0)
+            self.assertEqual(list(f.sql(query)), [(album, key)])
+            self.assertIn('could not be removed', error.text_content())
+            self.assertEqual(int(setting(f, 'num_images')), 0)
+            self.assertEqual(f.value('SELECT user_images FROM g_gallery_users WHERE user_id=3'), 0)
+
+    def test_global_moderation_reports_database_failure_and_processes_other_albums(self):
+        for action in ('approve', 'disapprove'):
+            with self.subTest(action=action), fresh(self.template) as f:
+                albums = [f.album(title, left=2*i+1, right=2*i+2)
+                          for i, title in enumerate(('First', 'Unavailable', 'Last'))]
+                fields = {}
+                paths = []
+                for i, album in enumerate(albums):
+                    f.role(album)
+                    key, path = f.photo(album, 'Test%d' % i, status=0)
+                    fields[f'approval[{album}][]'] = key
+                    paths.append(path)
+                f.sql('UPDATE g_gallery_roles SET m_status=1')
+                f.login()
+                f.sql("""CREATE TRIGGER deny_lock BEFORE UPDATE OF album_images ON g_gallery_albums
+                    WHEN OLD.album_name='Unavailable' BEGIN SELECT RAISE(ABORT,'album unavailable'); END""")
+                route = 'app.php/gallery/moderate/approve'
+                result = confirm(f, f.visit(route, {**fields, f'action[{action}]': '1'}))
+                message = result.get_element_by_id('page-body').text_content()
+                self.assertEqual(f.status, 200)
+                self.assertIn('Unavailable', message)
+                self.assertIn('SQL error', message)
+                self.assertNotIn('no write access', message)
+                self.assertNotIn('quota', message)
+                self.assertIn('2 images %sd' % action, message)
+                states = dict(f.sql('SELECT image_album_id,image_status FROM g_gallery_images'))
+                self.assertEqual(states, dict(zip(albums, [1, 0, 1])) if action == 'approve' else {albums[1]: 0})
+                self.assertEqual([p.exists() for p in paths], [action == 'approve', True, action == 'approve'])
+                self.assertEqual(sorted(row[0] for row in f.sql('SELECT album FROM g_gallery_log WHERE log_action=?', action)),
+                                 [albums[0], albums[2]])
+
+    def test_moderation_database_error_is_not_an_empty_success(self):
+        with fresh(self.template) as f:
+            album = f.album()
+            f.role(album)
+            f.sql('UPDATE g_gallery_roles SET m_status=1,m_delete=1')
+            key, path = f.photo(album, 'Original')
+            f.config('num_images', 1)
+            f.login()
+            f.sql("""CREATE TRIGGER deny_lock BEFORE UPDATE OF album_images ON g_gallery_albums
+                     BEGIN SELECT RAISE(ABORT,'album unavailable'); END""")
+            for action in ('lock', 'unapprove', 'delete'):
+                with self.subTest(action=action):
+                    doc = f.visit(f'app.php/gallery/moderate/album/{album}/overview',
+                                  {'action[]': [key], 'select_action': action})
+                    form = next(x for x in doc.forms if x.xpath('.//input[@name="confirm"]'))
+                    value = form.xpath('.//input[@name="confirm"]/@value')[0]
+                    error = f.submit(form, **{'action[]': [key], 'confirm': value})
+                    self.assertEqual(f.status, 200)
+                    self.assertIn('SQL error', error.text_content())
+                    self.assertNotIn('no write access', error.text_content())
+                    self.assertNotIn('quota', error.text_content())
+                    self.assertEqual(f.value('SELECT image_status FROM g_gallery_images'), 1)
+                    self.assertTrue(path.is_file())
+                    self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_log'), 0)
+
+    def test_approval_and_removal_credit_each_author_once(self):
+        with fresh(self.template) as f:
+            album = f.album()
+            f.role(album)
+            f.sql('UPDATE g_gallery_roles SET m_status=1,m_delete=1')
+            keys = [f.photo(album, 'Photo%d' % i, uid, name, status=0)[0]
+                    for i, (uid, name) in enumerate(((2, 'admin'), (3, 'Artist'), (3, 'Artist')))]
+            f.sql('UPDATE g_gallery_images SET image_comments=image_id')
+            f.login()
+            for uid in (2, 3):
+                f.sql("INSERT OR REPLACE INTO g_gallery_users(user_id,user_permissions,user_images) VALUES(?,'',0)", uid)
+            for action in ('approve', 'delete'):
+                doc = f.visit(f'app.php/gallery/moderate/album/{album}/overview',
+                              {'action[]': keys, 'select_action': action})
+                form = next(x for x in doc.forms if x.xpath('.//input[@name="confirm"]'))
+                value = form.xpath('.//input[@name="confirm"]/@value')[0]
+                f.submit(form, **{'action[]': keys, 'confirm': value})
+                self.assertEqual(f.status, 200)
+                credited = int(action == 'approve')
+                self.assertEqual(dict(f.sql('SELECT user_id,user_images FROM g_gallery_users WHERE user_id IN (2,3)')),
+                                 {2: credited, 3: 2 * credited})
+                self.assertEqual(int(setting(f, 'num_images')), 3 * credited)
+                self.assertEqual(int(setting(f, 'num_comments')), sum(keys) * credited)
+
+    def test_batch_disapproval_reports_late_file_failure_and_finishes_next_album(self):
+        with fresh(self.template) as f:
+            first = f.album('First')
+            second = f.album('Last', left=3, right=4)
+            for album in (first, second):
+                f.role(album)
+            f.sql('UPDATE g_gallery_roles SET m_status=1')
+            denied, leftover = f.photo(first, 'Pending', status=0)
+            allowed, removed = f.photo(second, 'Other', status=0)
+            self.refuse_unlink(f, leftover)
+            f.login()
+            selection = {f'approval[{first}][]': denied, f'approval[{second}][]': allowed,
+                         'action[disapprove]': '1'}
+            doc = confirm(f, f.visit('app.php/gallery/moderate/approve', selection))
+            message = doc.get_element_by_id('page-body').text_content()
+            self.assertIn('2 images disapproved', message)
+            self.assertIn('First', message)
+            self.assertIn('could not be removed', message)
+            self.assertTrue(leftover.is_file())
+            self.assertFalse(removed.exists())
+            self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 0)
+            self.assertEqual(list(f.sql("SELECT album FROM g_gallery_log WHERE log_action='disapprove' ORDER BY album")),
+                             [(first,), (second,)])

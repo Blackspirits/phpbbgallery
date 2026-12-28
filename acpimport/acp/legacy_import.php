@@ -54,7 +54,9 @@ class legacy_import
 		$aliases = array();
 		foreach ($files as $key => $file)
 		{
-			$name = $file['name'];
+			// phpBB removed U+FEFF before trimming and normalising form fields.
+			// Only the legacy label changes. Keep the exact key for file operations.
+			$name = utf8_normalize_nfc(trim(str_replace("\u{FEFF}", '', $file['name'])));
 			$aliases[$name] = isset($aliases[$name]) ? false : $key;
 		}
 		foreach ($lines as $line)

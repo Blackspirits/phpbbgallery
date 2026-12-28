@@ -408,6 +408,38 @@ $images = array(
         self.assertEqual(list(f.sql('SELECT image_name,image_time FROM g_gallery_images ORDER BY image_id')),
                          [(f'Photo {n + 7}', 1700000000 + n) for n in range(10, 21)])
 
+    def test_resume_legacy_batch_rejects_trimmed_and_bom_collisions(self):
+        # phpBB stripped the BOM and surrounding spaces from the 3.4.3 form values.
+        f = self.f
+        names = [f'old{i}.jpg' for i in range(11)]
+        link, progress, _, legacy = self.legacy_batch(names)
+        progress.write_text(legacy)
+        plain = f.inbox / names[0]
+        original = plain.read_bytes()
+        for name in ['old0.jpg ', 'o\ufeffld0.jpg']:
+            with self.subTest(variant=name):
+                variant = f.inbox / name
+                image(variant, 'green')
+                replacement = variant.read_bytes()
+                doc = f.visit(link)
+                self.assertEqual(f.status, 200)
+                self.assertIn('Several files in the import folder', doc.text_content())
+                self.assertIsNone(redirect(doc))
+                self.assertEqual(progress.read_text(), legacy)
+                self.assertEqual(plain.read_bytes(), original)
+                self.assertEqual(variant.read_bytes(), replacement)
+                self.counts(0)
+                variant.unlink()
+
+        # Once the administrator leaves only the BOM variant, use its exact path.
+        renamed = plain.rename(f.inbox / 'o\ufeffld0.jpg')
+        second = redirect(f.visit(link))
+        self.assertIsNotNone(second)
+        self.assertFalse(renamed.exists())
+        self.counts(10)
+        f.visit(second)
+        self.counts(11)
+
     def test_resume_legacy_batch_as_data(self):
         f = self.f
         names = ["Tom's & friends.jpg", 'café.jpg'] + [f'old{i}.jpg' for i in range(9)]

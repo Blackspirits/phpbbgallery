@@ -112,12 +112,28 @@ class AlbumOperationsTest(unittest.TestCase):
             self.assertFalse(any(path.exists() for path in files))
 
     def test_delete_invalidates_concurrent_reads_and_reports_late_unlink_failure(self):
+        self.check_late_unlink_failure(move_child=False)
+
+    def test_delete_reports_late_unlink_failure_after_moving_children(self):
+        self.check_late_unlink_failure(move_child=True)
+
+    def check_late_unlink_failure(self, move_child):
         with fresh(self.template) as f, socket.socket() as gate, ThreadPoolExecutor(max_workers=1) as pool:
             gate.bind(('127.0.0.1', 0))
             gate.listen()
             gate.settimeout(15)
-            target = f.album('Target')
-            other = f.album('Survivor', left=3, right=4)
+            target = f.album('Target', right=4 if move_child else 2)
+            fields = {'action_images': 'delete', 'update': 'Submit'}
+            if move_child:
+                child = f.album('Child', parent=target, left=2, right=3)
+                other = f.album('Survivor', left=5, right=6)
+                _, keep = f.photo(child, 'Keep')
+                data = keep.read_bytes()
+                fields.update(action_subalbums='move', subalbums_to_id=other)
+                before, after = [target, child, other], [other, child]
+            else:
+                other = f.album('Survivor', left=3, right=4)
+                before, after = [target, other], [other]
             _, path = f.photo(target, 'Photo')
             # Pause the ACP request just before COMMIT, after its filesystem checks.
             driver = f.board / 'phpbb/db/driver/sqlite3.php'
@@ -143,15 +159,19 @@ class AlbumOperationsTest(unittest.TestCase):
 
             f.login(acp=True)
             form = album_form(f, 'delete', target)
-            self.assertEqual(cached_albums(f), [target, other])
-            deletion = pool.submit(f.submit, form, action_images='delete', update='Submit')
+            self.assertEqual(cached_albums(f), before)
+            deletion = pool.submit(f.submit, form, **fields)
             channel, _ = gate.accept()
             with channel, denied_access(f.source):
-                self.assertEqual(cached_albums(f), [target, other])
+                self.assertEqual(cached_albums(f), before)
                 channel.sendall(b'x')
                 doc = deletion.result()
-            self.assertEqual(f.sql('SELECT album_id FROM g_gallery_albums').fetchall(), [(other,)])
-            self.assertEqual(cached_albums(f), [other])
+            self.assertEqual([row[0] for row in f.sql('SELECT album_id FROM g_gallery_albums ORDER BY left_id')], after)
+            self.assertEqual(cached_albums(f), after)
+            if move_child:
+                self.assertEqual(f.value('SELECT parent_id FROM g_gallery_albums WHERE album_id=?', child), other)
+                self.assertEqual(f.sql('SELECT image_album_id FROM g_gallery_images').fetchall(), [(child,)])
+                self.assertEqual(keep.read_bytes(), data)
             self.assertTrue(path.is_file())
             self.assertNotIn('This album has been deleted successfully', doc.text_content())
             self.assertIn('Check the Gallery log', doc.text_content())
@@ -159,6 +179,71 @@ class AlbumOperationsTest(unittest.TestCase):
             self.assertIn('source/Photo.jpg', json.loads(log)[1])
             logs = f.visit('adm/index.php?i=-phpbbgallery-core-acp-gallery_logs_module&mode=main&lf=admin&sid=' + f.sid())
             self.assertIn('source/Photo.jpg', logs.text_content())
+
+    def test_new_reader_rejects_an_old_tree_before_cache_writer_rechecks(self):
+        for action in ('delete', 'add', 'personal', 'move'):
+            with self.subTest(action=action):
+                self.check_concurrent_tree_change(action)
+
+    def check_concurrent_tree_change(self, action):
+        with fresh(self.template) as f, socket.socket() as gate, ThreadPoolExecutor(max_workers=1) as pool:
+            gate.bind(('127.0.0.1', 0))
+            gate.listen()
+            gate.settimeout(20)
+            target = f.album('Target')
+            other = f.album('Survivor', left=3, right=4)
+            driver = f.board / 'phpbb/cache/driver/file.php'
+            source = driver.read_text()
+            marker = "$this->_write('data' . $var_name, $var, time() + $ttl);"
+            self.assertEqual(source.count(marker), 1)
+            pause = """
+                if ($var_name === '_albums' && !empty($GLOBALS['pause_reader'])) {
+                    $channel = stream_socket_client('tcp://127.0.0.1:' . $GLOBALS['pause_reader']);
+                    stream_set_timeout($channel, 20);
+                    fread($channel, 1);
+                    fclose($channel);
+                }
+            """
+            driver.write_text(source.replace(marker, pause + marker + pause))
+            if action == 'personal':
+                f.role(system=-2)
+                f.login()
+                page = f.visit('ucp.php?i=-phpbbgallery-core-ucp-main_module&mode=manage_albums')
+                form = next(x for x in page.forms if 'initialise' in x.action)
+            else:
+                f.login(acp=True)
+                if action != 'move':
+                    form = album_form(f, action, target if action == 'delete' else 0)
+
+            reader = pool.submit(cached_albums, f, gate.getsockname()[1])
+            # Commit after the slow reader's generation check but before its cache write.
+            channel, _ = gate.accept()
+            with channel:
+                if action == 'delete':
+                    f.submit(form, action_images='delete', update='Submit')
+                    expected = [other]
+                elif action == 'move':
+                    f.acp('core', 'manage', f'&action=move_up&a={other}')
+                    expected = [other, target]
+                else:
+                    if action == 'personal':
+                        f.submit(form, submit=form.xpath('.//input[@name="submit"]/@value')[0])
+                    else:
+                        f.submit(form, album_name='New', album_type=1, update='Submit')
+                    new = f.value('SELECT MAX(album_id) FROM g_gallery_albums')
+                    self.assertGreater(new, other)
+                    expected = [target, other, new]
+                self.assertEqual(f.status, 200)
+                rows = f.sql('SELECT album_id FROM g_gallery_albums ORDER BY album_user_id,left_id')
+                self.assertEqual([row[0] for row in rows], expected)
+
+            # The stale cache entry is now on disk. A new process must see the current tree.
+            channel, _ = gate.accept()
+            with channel:
+                self.assertEqual(cached_albums(f), expected)
+                self.assertFalse(reader.done())
+            self.assertEqual(reader.result(), [target, other])
+            self.assertEqual(cached_albums(f), expected)
 
     def test_slow_reader_cannot_repopulate_the_old_tree_after_commit(self):
         with fresh(self.template) as f, socket.socket() as gate, ThreadPoolExecutor(max_workers=1) as pool:

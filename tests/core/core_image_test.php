@@ -255,6 +255,7 @@ class core_image_test extends core_base
 		$migration = new \phpbbgallery\core\migrations\recount_visible_images(
 			$this->config, $this->db, $tools->get($this->db), './', 'php', 'phpbb_'
 		);
+		$this->assertSame(array('image_user_id'), $migration->update_schema()['add_index']['phpbb_gallery_images']['uid']);
 		// The first author has a stale total, the second has no Gallery settings.
 		$this->db->sql_query('UPDATE phpbb_gallery_users SET user_images = 99 WHERE user_id = 2');
 		$this->db->sql_query('DELETE FROM phpbb_gallery_users WHERE user_id = 52');
@@ -301,7 +302,8 @@ class core_image_test extends core_base
 			{
 				$users = $message['targets'];
 				sort($users);
-				return $users === array(2, 52) && (int) $message['album_id'] === 1 && (int) $message['last_image'] === 3;
+				return $users === array(2, 52) && (int) $message['album_id'] === 1 &&
+					(int) $message['last_image'] === 3 && $message['last_by_author'] === array(2 => 2, 52 => 3);
 			}));
 		$this->image->delete_images(array(1, 2, 3), array(), false, true);
 	}

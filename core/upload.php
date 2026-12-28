@@ -267,6 +267,9 @@ class upload
 			return false;
 		}
 
+		$uploadname = $this->zip_file->get('uploadname');
+		$error_count = count($this->errors);
+		$uploaded = $this->uploaded_files;
 		$extracted = $this->extract_zip($this->zip_file->get('destination_file'), $tmp_dir);
 
 		$this->zip_file->remove();
@@ -283,6 +286,12 @@ class upload
 
 		// Read zip from allowed extensions
 		$this->file_upload->set_allowed_extensions($this->get_allowed_types());
+
+		// An archive containing no supported photos must not look like a missing file input.
+		if ($uploaded === $this->uploaded_files && $error_count === count($this->errors))
+		{
+			$this->new_error($this->language->lang('UPLOAD_ERROR', $uploadname, $this->language->lang('NO_IMAGES_FOUND')));
+		}
 	}
 
 	/**
