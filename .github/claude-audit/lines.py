@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 BASE = 'd123ada0d5895763506c8fd102e8d5d9d192234c'
-HEAD = 'e23a85ccfa7f42671ceeb40c5eb8d539c0733eb8'
+HEAD = '18bee00c3210e1752057dcd096d5b662ae13866a'
 REPO = 'Blackspirits/phpbbgallery'
 GROUPS = {'funcionais': [117, 118, 119],
  'importacao': [37, 38, 39, 40, 41, 42, 43, 44, 45, 46],
@@ -557,25 +557,25 @@ def check(ok, error):
         raise ValueError(error)
 
 
-# Only the incomplete group changes. Keep every previously reviewed range and test.
-SPLIT = {'galeria-testes': ([24, 25, 61, 62, 63, 64, 65, 66], ['R13']),
- 'galeria-envios': ([67, 68, 69, 102, 103, 104, 105, 106], ['O09', 'R18']),
- 'subscricoes': ([70,
-                  71,
-                  363,
+# Subdivide the integration review without losing any range, question or test.
+SPLIT = {'galeria-testes': ([24, 25, 62, 63, 64, 65, 66, 67], ['R13']),
+ 'galeria-envios': ([68, 69, 70, 103, 104, 105, 106, 107], ['O09', 'R18']),
+ 'subscricoes': ([71,
+                  72,
                   365,
-                  366,
                   367,
                   368,
-                  377,
-                  378,
+                  369,
+                  370,
                   379,
                   380,
                   381,
                   382,
-                  383],
+                  383,
+                  384,
+                  385],
                  ['F-033', 'F-043', 'H13', 'H14']),
- 'painel': ([369, 370, 371, 372, 373, 374, 375, 376], ['F-012', 'H06'])}
+ 'painel': ([371, 372, 373, 374, 375, 376, 377, 378], ['F-012', 'H06'])}
 INTEGRATION_TESTS = {'galeria-testes': 9, 'galeria-envios': 24, 'subscricoes': 5, 'painel': 7}
 old_files = GROUPS.pop('integracao')
 old_fixes = FIXES.pop('integracao')
@@ -590,7 +590,7 @@ def guard():
     data = json.loads(subprocess.check_output(['gh','api',f'repos/{REPO}/pulls/3']))
     check(data['head']['repo']['full_name']==REPO and data['user']['login']=='Blackspirits' and
           data['state']=='open' and not data['merged'] and not data.get('auto_merge') and data['base']['sha']==BASE and
-          data['head']['sha']==HEAD and (data['changed_files'],data['additions'],data['deletions'])==(119,9136,2349),
+          data['head']['sha']==HEAD and (data['changed_files'],data['additions'],data['deletions'])==(119,9209,2350),
           'The review target changed')
 
 def git(*args):
@@ -644,7 +644,7 @@ def manifest():
                 blocks.append((group,path,ranges,lines))
             elif lines:
                 blocks[-1][3].extend(lines)
-    check(counts==expected and len(counts)==119 and len(changes)==11485 and hunks==396,'Incomplete diff')
+    check(counts==expected and len(counts)==119 and len(changes)==11559 and hunks==397,'Incomplete diff')
     result=[]
     for j,(group,path,(minus,plus),lines) in enumerate(blocks,1):
         if group=='galeria-testes':
@@ -654,7 +654,7 @@ def manifest():
         span=lambda nums: '-' if not nums else str(nums[0]) if len(nums)==1 else str(nums[0])+'–'+str(nums[-1])
         result.append(dict(id=f'B{j:03}',group=group,path=path,removed=len(minus),added=len(plus),
                            old=span(minus),new=span(plus),diff='\n'.join(lines)))
-    check(sum(b['removed'] for b in result)==2349 and sum(b['added'] for b in result)==9136,'Invalid totals')
+    check(sum(b['removed'] for b in result)==2350 and sum(b['added'] for b in result)==9209,'Invalid totals')
     return result
 
 def clean(t):
@@ -767,13 +767,13 @@ def publish(folder,blocks):
     pr=f'https://github.com/{REPO}/pull/'
     check(len(fixes)==123 and set(fixes)=={k for v in FIXES.values() for k in v},'Incomplete set of verdicts')
     lines=[f'### [Claude Code · revisão e testes]({run}) · PR #3 · \x60{HEAD[:7]}\x60',
-           f'**119 ficheiros, 9 136 linhas adicionadas e 2 349 removidas**. Os 396 trechos entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Cada grupo declarou ter avaliado todas as linhas e deu uma conclusão por bloco. Esta verificação de cobertura não garante ausência de falhas.',
+           f'**119 ficheiros, 9 209 linhas adicionadas e 2 350 removidas**. Os 397 trechos entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Cada grupo declarou ter avaliado todas as linhas e deu uma conclusão por bloco. Esta verificação de cobertura não garante ausência de falhas.',
            '### Possíveis regressões e outros pontos a confirmar']
     lines.extend(['- '+s for s in issues] or ['Sem problema adicional assinalado pelos revisores.'])
     for prefix,title,link in [('F','44 pontos originais','2#issuecomment-8093050260'),('O','18 observações anteriores','3#issuecomment-8146133027'),('R','Riscos anteriores e cenários adicionais','3#issuecomment-8147582819'),('A','Outros pontos de 984139d','3#issuecomment-8148833412'),('T','Verificações adicionais e alterações mais recentes','3#issuecomment-8153077570'),('H','26 hipóteses e lacunas de 3807111','3#issuecomment-8153570502')]:
         lines.extend(['### ['+title+']('+pr+link+')','\n'.join(fixes[k] for k in sorted(fixes) if k.startswith(prefix))])
     lines.extend(['### Ensaios iniciados por Claude Code',
-           'Os conjuntos de testes em Linux podem sobrepor-se. Os primeiros [15 grupos validados](https://github.com/Blackspirits/phpbbgallery/actions/runs/52362469956) foram mantidos. Os 38 blocos e 45 testes de integração foram repartidos pelos [quatro grupos finais]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52361653229).',
+           'Os conjuntos de testes em Linux podem sobrepor-se. Os 19 grupos executaram os ensaios deste commit. Ver [resumos da revisão]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52367988011).',
            '| Grupo | Passaram | Falharam ou deram erro | Ignorados |\n|---|---:|---:|---:|\n'+'\n'.join(proof),
            '### Âmbito e limites','\n'.join(limits)])
     intro='\n\n'.join(lines)
@@ -785,7 +785,7 @@ def publish(folder,blocks):
             details.append('- {id} −{old} / +{new} · '.format(**b)+notes[b['id']])
     appendix='\n\n<details><summary>Conclusões por bloco · linhas na base (−) e no PR (+)</summary>\n'+'\n'.join(details)+'\n\n</details>'
     if len(intro)+len(appendix)>64000:
-        appendix='\n\nAs conclusões individuais estão nos [15 grupos anteriores](https://github.com/Blackspirits/phpbbgallery/actions/runs/52362469956) e nos [quatro grupos finais]('+run+').\n\n'+'\n'.join(
+        appendix='\n\nAs conclusões individuais estão nos [resumos dos grupos]('+run+').\n\n'+'\n'.join(
             '- \x60'+path+'\x60 · '+', '.join(b['id'] for b in blocks if b['path']==path) for path in dict.fromkeys(b['path'] for b in blocks))
     if len(intro)+len(appendix)>65000:
         appendix='\n\nNotas individuais nos [resumos dos grupos]('+run+').'
