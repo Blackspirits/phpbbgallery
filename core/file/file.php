@@ -99,6 +99,7 @@ class file
 		}
 		if ($force_empty_image)
 		{
+			$this->errors = array();
 			$this->image = null;
 			$this->watermarked = false;
 			$this->rotated = false;
@@ -174,21 +175,30 @@ class file
 			case '.png':
 				$this->image_type = 'png';
 				$this->image = @imagecreatefrompng($this->image_source);
+				if (!$this->image)
+				{
+					return false;
+				}
 				imagealphablending($this->image, true); // Set alpha blending on ...
 				imagesavealpha($this->image, true); // ... and save alpha blending!
 			break;
 			case 'webp':
 				$this->image_type = 'webp';
-				$this->image = imagecreatefromwebp($this->image_source);
+				$this->image = @imagecreatefromwebp($this->image_source);
 			break;
 			case '.gif':
 				$this->image_type = 'gif';
-				$this->image = imagecreatefromgif($this->image_source);
+				$this->image = @imagecreatefromgif($this->image_source);
 			break;
 			default:
 				$this->image_type = 'jpeg';
-				$this->image = imagecreatefromjpeg($this->image_source);
+				$this->image = @imagecreatefromjpeg($this->image_source);
 			break;
+		}
+
+		if (!$this->image)
+		{
+			return false;
 		}
 
 		$file_size = 0;
@@ -208,6 +218,7 @@ class file
 		$this->image_size['height'] = $image_size[1];
 
 		$this->image_content_type = $image_size['mime'];
+		return true;
 	}
 
 	/**
@@ -215,9 +226,15 @@ class file
 	 * @param $destination
 	 * @param int $quality
 	 * @param bool $destroy_image
+	 * @return bool
 	 */
 	public function write_image($destination, $quality = -1, $destroy_image = false)
 	{
+		if (!$this->image)
+		{
+			return false;
+		}
+		$written = false;
 		if ($quality == -1)
 		{
 			$quality = $this->gallery_config->get('jpg_quality');
@@ -225,23 +242,76 @@ class file
 		switch ($this->image_type)
 		{
 			case 'jpeg':
-				imagejpeg($this->image, $destination, $quality);
+				$written = @imagejpeg($this->image, $destination, $quality);
 			break;
 			case 'png':
-				imagepng($this->image, $destination);
+				$written = @imagepng($this->image, $destination);
 			break;
 			case 'webp':
-				imagewebp($this->image, $destination);
+				$written = @imagewebp($this->image, $destination);
 			break;
 			case 'gif':
-				imagegif($this->image, $destination);
+				$written = @imagegif($this->image, $destination);
 			break;
 		}
-		@chmod($destination, $this->chmod);
+		if ($written)
+		{
+			@chmod($destination, $this->chmod);
+		}
 
 		if ($destroy_image)
 		{
 			imagedestroy($this->image);
+			$this->image = null;
+		}
+		return $written;
+	}
+
+	/**
+	 * Encode beside the original. Never truncate a photo on an unsuccessful edit.
+	 *
+	 * @return int|false Number of bytes saved on success
+	 */
+	public function replace_image($quality, $max_bytes)
+	{
+		$source = $this->image_source;
+		$tmp = @tempnam(dirname($source), 'gallery-');
+		if ($tmp === false)
+		{
+			return false;
+		}
+
+		try
+		{
+			if (dirname($tmp) !== realpath(dirname($source)) || !$this->write_image($tmp, $quality, true))
+			{
+				return false;
+			}
+			clearstatcache(true, $tmp);
+			$size = @filesize($tmp);
+			if (!$size || ($max_bytes && $size > $max_bytes) || !@getimagesize($tmp))
+			{
+				return false;
+			}
+			$mode = @fileperms($source);
+			if ($mode !== false && !@chmod($tmp, $mode & 0777))
+			{
+				return false;
+			}
+			if (!@rename($tmp, $source))
+			{
+				return false;
+			}
+			$tmp = false;
+			clearstatcache(true, $source);
+			return $size;
+		}
+		finally
+		{
+			if ($tmp !== false)
+			{
+				@unlink($tmp);
+			}
 		}
 	}
 
@@ -317,9 +387,9 @@ class file
 
 	public function resize_image($max_width, $max_height, $additional_height = 0)
 	{
-		if (!$this->image)
+		if (!$this->image && !$this->read_image())
 		{
-			$this->read_image();
+			return;
 		}
 
 		if (($this->image_size['height'] <= $max_height) && ($this->image_size['width'] <= $max_width))
@@ -381,9 +451,9 @@ class file
 			return;
 		}
 
-		if (!$this->image)
+		if (!$this->image && !$this->read_image())
 		{
-			$this->read_image();
+			return;
 		}
 		if ((($angle / 90) % 2) == 1)
 		{
@@ -407,7 +477,7 @@ class file
 		}
 		$this->image = imagerotate($this->image, $angle, 0);
 
-		$this->rotated = true;
+		$this->rotated = (bool) $this->image;
 	}
 
 	/**

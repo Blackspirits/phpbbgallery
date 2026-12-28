@@ -14,11 +14,13 @@ namespace phpbbgallery\acpimport\acp;
 
 class main_module
 {
-	var $u_action;
+	public $u_action;
+	public $tpl_name;
+	public $page_title;
 
 	function main($id, $mode)
 	{
-		global $auth, $cache, $config, $db, $template, $user, $phpEx, $phpbb_root_path, $phpbb_container, $gallery_url, $gallery_config, $gallery_album;
+		global $user, $phpbb_container, $gallery_url, $gallery_config, $gallery_album;
 
 		$gallery_url = $phpbb_container->get('phpbbgallery.core.url');
 		$gallery_config = $phpbb_container->get('phpbbgallery.core.config');
@@ -35,244 +37,17 @@ class main_module
 
 	function import()
 	{
-		global $db, $template, $user, $phpbb_dispatcher, $phpbb_container, $gallery_url, $request, $table_prefix ,$gallery_config, $gallery_album, $request;
+		global $db, $template, $user, $phpbb_container, $gallery_url, $request, $table_prefix, $gallery_album;
 
 		$import_schema = $request->variable('import_schema', '');
-		$images = $request->variable('images', array(''), true);
-
-		$submit = ($request->is_set_post('submit')) ? true : ((empty($images)) ? false : true);
-
-		if ($import_schema)
+		if ($import_schema !== '')
 		{
-			if ($gallery_url->_file_exists($import_schema, 'import', ''))
-			{
-				include($gallery_url->_return_file($import_schema, 'import', ''));
-				// Replace the md5 with the ' again and remove the space at the end to prevent \' troubles
-				$user_data['username'] = utf8_substr(str_replace("{{$import_schema}}", "'", $user_data['username']), 0, -1);
-				$image_name = utf8_substr(str_replace("{{$import_schema}}", "'", $image_name), 0, -1);
-			}
-			else
-			{
-				global $phpEx;
-				trigger_error($user->lang('MISSING_IMPORT_SCHEMA', ($import_schema . '.' . $phpEx)), E_USER_WARNING);
-			}
-
-			$images_loop = 0;
-			foreach ($images as $image_src)
-			{
-				/**
-				* Import the images
-				*/
-
-				$image_src = str_replace("{{$import_schema}}", "'", $image_src);
-				$image_src_full = $gallery_url->path('import') . utf8_decode($image_src);
-				if (file_exists($image_src_full))
-				{
-					$filetype = getimagesize($image_src_full);
-					$filetype_ext = '';
-
-					$error_occurred = false;
-					switch ($filetype['mime'])
-					{
-						case 'image/jpeg':
-						case 'image/jpg':
-						case 'image/pjpeg':
-							$filetype_ext = '.jpg';
-							$read_function = 'imagecreatefromjpeg';
-							if ((substr(strtolower($image_src), -4) != '.jpg') && (substr(strtolower($image_src), -5) != '.jpeg'))
-							{
-								$this->log_import_error($import_schema, sprintf($user->lang['FILETYPE_MIMETYPE_MISMATCH'], $image_src, $filetype['mime']));
-								$error_occurred = true;
-							}
-						break;
-
-						case 'image/png':
-						case 'image/x-png':
-							$filetype_ext = '.png';
-							$read_function = 'imagecreatefrompng';
-							if (substr(strtolower($image_src), -4) != '.png')
-							{
-								$this->log_import_error($import_schema, sprintf($user->lang['FILETYPE_MIMETYPE_MISMATCH'], $image_src, $filetype['mime']));
-								$error_occurred = true;
-							}
-						break;
-
-						case 'image/gif':
-						case 'image/giff':
-							$filetype_ext = '.gif';
-							$read_function = 'imagecreatefromgif';
-							if (substr(strtolower($image_src), -4) != '.gif')
-							{
-								$this->log_import_error($import_schema, sprintf($user->lang['FILETYPE_MIMETYPE_MISMATCH'], $image_src, $filetype['mime']));
-								$error_occurred = true;
-							}
-						break;
-
-						case 'image/webp':
-							$filetype_ext = '.webp';
-							$read_function = 'imagecreatefromwebp';
-							if (substr(strtolower($image_src), -5) != '.webp')
-							{
-								$this->log_import_error($import_schema, sprintf($user->lang['FILETYPE_MIMETYPE_MISMATCH'], $image_src, $filetype['mime']));
-								$error_occurred = true;
-							}
-						break;
-
-						default:
-							$this->log_import_error($import_schema, $user->lang['NOT_ALLOWED_FILE_TYPE']);
-							$error_occurred = true;
-						break;
-					}
-					$image_filename = md5(unique_id()) . $filetype_ext;
-					$file_link = $gallery_url->path('upload') . $image_filename;
-
-					if (!$error_occurred || !@move_uploaded_file($image_src_full, $file_link))
-					{
-						if (!@copy($image_src_full, $file_link))
-						{
-							$user->add_lang('posting');
-							$this->log_import_error($import_schema, sprintf($user->lang['GENERAL_UPLOAD_ERROR'], $file_link));
-							$error_occurred = true;
-						}
-					}
-
-					if (!$error_occurred)
-					{
-						@chmod($file_link, 0777);
-
-						$sql_ary = array(
-							'image_filename' 		=> $image_filename,
-							'image_desc'			=> '',
-							'image_desc_uid'		=> '',
-							'image_desc_bitfield'	=> '',
-							'image_user_id'			=> $user_data['user_id'],
-							'image_username'		=> $user_data['username'],
-							'image_username_clean'	=> utf8_clean_string($user_data['username']),
-							'image_user_colour'		=> $user_data['user_colour'],
-							'image_user_ip'			=> $user->ip,
-							'image_time'			=> $start_time + $done_images,
-							'image_album_id'		=> $album_id,
-							'image_status'			=> (int) \phpbbgallery\core\block::STATUS_APPROVED,
-							//'image_exif_data'		=> '',
-						);
-
-						$image_tools = $phpbb_container->get('phpbbgallery.core.file.tool');
-						$image_tools->set_image_options($gallery_config->get('max_filesize'), $gallery_config->get('max_height'), $gallery_config->get('max_width'));
-						$image_tools->set_image_data($file_link);
-
-						$additional_sql_data = [];
-
-						/**
-						* Event to trigger before mass update
-						*
-						* @event phpbbgallery.acpimport.update_image_before
-						* @var	array	additional_sql_data		array of additional sql_data
-						* @var	string	file_link				String with real file link
-						* @since 1.2.0
-						*/
-						$vars = array('additional_sql_data', 'file_link');
-						extract($phpbb_dispatcher->trigger_event('phpbbgallery.acpimport.update_image_before', compact($vars)));
-
-						if (($filetype[0] > $gallery_config->get('max_width')) || ($filetype[1] > $gallery_config->get('max_height')))
-						{
-							/**
-							* Resize oversize images
-							*/
-							if ($gallery_config->get('allow_resize'))
-							{
-								$image_tools->resize_image($gallery_config->get('max_width'), $gallery_config->get('max_height'));
-								if ($image_tools->resized)
-								{
-									$image_tools->write_image($file_link, $gallery_config->get('jpg_quality'), true);
-								}
-							}
-						}
-						$file_updated = (bool) $image_tools->resized;
-
-						/**
-						* Event to trigger before mass update
-						*
-						* @event phpbbgallery.acpimport.update_image
-						* @var	array	additional_sql_data		array of additional sql_data
-						* @var	bool	file_updated			is file resized
-						* @since 1.2.0
-						*/
-						$vars = array('additional_sql_data', 'file_updated');
-						extract($phpbb_dispatcher->trigger_event('phpbbgallery.acpimport.update_image', compact($vars)));
-
-						$sql_ary = array_merge($sql_ary, $additional_sql_data);
-
-						// Try to get real filesize from temporary folder (not always working) ;)
-						$sql_ary['filesize_upload'] = (@filesize($file_link)) ? @filesize($file_link) : 0;
-
-						if ($filename || ($image_name == ''))
-						{
-							$sql_ary['image_name'] = str_replace("_", " ", utf8_substr($image_src, 0, utf8_strrpos($image_src, '.')));
-						}
-						else
-						{
-							$sql_ary['image_name'] = str_replace('{NUM}', $num_offset + $done_images, $image_name);
-						}
-						$sql_ary['image_name_clean'] = utf8_clean_string($sql_ary['image_name']);
-
-						// Put the images into the database
-						$db->sql_query('INSERT INTO ' . $table_prefix . 'gallery_images ' . $db->sql_build_array('INSERT', $sql_ary));
-						// If the source image is imported, we delete it.
-						if (file_exists($image_src_full))
-						{
-							@unlink($image_src_full);
-						}
-					}
-					$done_images++;
-				}
-
-				// Remove the image from the list
-				unset($images[$images_loop]);
-				$images_loop++;
-				if ($images_loop == 10)
-				{
-					// We made 10 images, so we end for this turn
-					break;
-				}
-			}
-			if ($images_loop)
-			{
-				$image_user = $phpbb_container->get('phpbbgallery.core.user');
-				$image_user->set_user_id($user_data['user_id']);
-				$image_user->update_images($images_loop);
-
-				$gallery_config->inc('num_images', $images_loop);
-				$todo_images = $todo_images - $images_loop;
-			}
-			$gallery_album->update_info($album_id);
-
-			if (!$todo_images)
-			{
-				unlink($gallery_url->_return_file($import_schema, 'import', ''));
-				$errors = @file_get_contents($gallery_url->_return_file($import_schema . '_errors', 'import', ''));
-				@unlink($gallery_url->_return_file($import_schema . '_errors', 'import', ''));
-				if (!$errors)
-				{
-					trigger_error(sprintf($user->lang['IMPORT_FINISHED'], $done_images) . adm_back_link($this->u_action));
-				}
-				else
-				{
-					$errors = explode("\n", $errors);
-					trigger_error(sprintf($user->lang['IMPORT_FINISHED_ERRORS'], $done_images - sizeof($errors)) . implode('<br />', $errors) . adm_back_link($this->u_action), E_USER_WARNING);
-				}
-			}
-			else
-			{
-				// Write the new list
-				$this->create_import_schema($import_schema, $album_id, $user_data, $start_time, $num_offset, $done_images, $todo_images, $image_name, $filename, $images);
-
-				// Redirect
-				$forward_url = $this->u_action . "&amp;import_schema=$import_schema";
-				meta_refresh(1, $forward_url);
-				trigger_error(sprintf($user->lang['IMPORT_DEBUG_MES'], $done_images, $todo_images));
-			}
+			$this->process_import($import_schema);
+			return;
 		}
-		else if ($submit)
+
+		$images = $request->variable('images', array(''), true);
+		if ($request->is_set_post('submit') || $images)
 		{
 			if (!check_form_key('acp_gallery'))
 			{
@@ -283,59 +58,33 @@ class main_module
 				trigger_error('NO_FILE_SELECTED', E_USER_WARNING);
 			}
 
-			// Who is the uploader?
+			// Only a blank name means the current administrator.
 			$username = $request->variable('username', '', true);
-			$user_id = 0;
-			if ($username)
-			{
-				if (!function_exists('user_get_id_name'))
-				{
-					$gallery_url->_include('functions_user', 'phpbb');
-				}
-				user_get_id_name($user_id, $username);
-			}
-			if (is_array($user_id))
-			{
-				$user_id = $user_id[0];
-			}
-			if (!$user_id)
-			{
-				$user_id = $user->data['user_id'];
-			}
-
 			$sql = 'SELECT username, user_colour, user_id
 				FROM ' . USERS_TABLE . '
-				WHERE user_id = ' . (int) $user_id;
+				WHERE ' . ($username === '' ? 'user_id = ' . (int) $user->data['user_id'] :
+					"username_clean = '" . $db->sql_escape(utf8_clean_string($username)) . "'");
 			$result = $db->sql_query($sql);
 			$user_row = $db->sql_fetchrow($result);
 			$db->sql_freeresult($result);
 			if (!$user_row)
 			{
-				trigger_error('HACKING_ATTEMPT', E_USER_WARNING);
+				trigger_error($user->lang('NO_USER') . adm_back_link($this->u_action), E_USER_WARNING);
+			}
+			if (!is_writable($gallery_url->path('import')))
+			{
+				trigger_error($user->lang('IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
 			}
 
 			$album_id = $request->variable('album_id', 0);
 			if ($request->is_set_post('users_pega'))
 			{
-				$image_user =  $phpbb_container->get('phpbbgallery.core.user');
+				$image_user = $phpbb_container->get('phpbbgallery.core.user');
 				$image_user->set_user_id($user_row['user_id']);
-				if ($user->data['user_id'] != $user_row['user_id'])
+				$album_id = $image_user->get_data('personal_album_id');
+				if (!$album_id)
 				{
-					$album_id = $image_user->get_data('personal_album_id');
-					if (!$album_id)
-					{
-						// The User has no personal album
-						$album_id = $gallery_album->generate_personal_album($user_row['username'], $user_row['user_id'], $user_row['user_colour'], $image_user);
-					}
-					unset($image_user);
-				}
-				else
-				{
-					$album_id = $image_user->get_data('personal_album_id');
-					if (!$album_id)
-					{
-						$album_id = $gallery_album->generate_personal_album($user_row['username'], $user_row['user_id'], $user_row['user_colour'], $image_user);
-					}
+					$album_id = $gallery_album->generate_personal_album($user_row['username'], $user_row['user_id'], $user_row['user_colour'], $image_user);
 				}
 			}
 
@@ -351,45 +100,32 @@ class main_module
 				trigger_error('HACKING_ATTEMPT', E_USER_WARNING);
 			}
 
-			$start_time = time();
-			$import_schema = md5($start_time);
-			$filename = ($request->variable('filename', '') == 'filename') ? true : false;
-			$image_name = $request->variable('image_name', '', true);
-			$num_offset = $request->variable('image_num', 0);
+			$import_schema = $this->create_import_schema(array(
+				'album_id'		=> (int) $album_row['album_id'],
+				'user_id'		=> (int) $user_row['user_id'],
+				'start_time'	=> time(),
+				'num_offset'	=> $request->variable('image_num', 0),
+				'done_images'	=> 0,
+				'image_name'	=> $request->variable('image_name', '', true),
+				'filename'		=> $request->variable('filename', '') === 'filename',
+				'images'		=> array_values(array_unique($images)),
+				'errors'		=> array(),
+			));
+			if (!$import_schema)
+			{
+				trigger_error($user->lang('IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
+			}
 
-			$this->create_import_schema($import_schema, $album_row['album_id'], $user_row, $start_time, $num_offset, 0, sizeof($images), $image_name, $filename, $images);
-
-			$forward_url = $this->u_action . "&amp;import_schema=$import_schema";
-			meta_refresh(2, $forward_url);
+			meta_refresh(2, $this->u_action . "&amp;import_schema=$import_schema");
 			trigger_error('IMPORT_SCHEMA_CREATED');
 		}
 
-		$handle = opendir($gallery_url->path('import'));
-		$files = array();
-		while ($file = readdir($handle))
+		foreach ($this->import_files() as $key => $file)
 		{
-			if (!is_dir($gallery_url->path('import') . $file) && (
-			((substr(strtolower($file), -5) == '.webp') && $gallery_config->get('allow_webp')) ||
-			((substr(strtolower($file), -4) == '.png') && $gallery_config->get('allow_png')) ||
-			((substr(strtolower($file), -4) == '.gif') && $gallery_config->get('allow_gif')) ||
-			((substr(strtolower($file), -4) == '.jpg') && $gallery_config->get('allow_jpg')) ||
-			((substr(strtolower($file), -5) == '.jpeg') && $gallery_config->get('allow_jpg'))
-			))
-			{
-				$files[utf8_strtolower($file)] = $file;
-			}
-		}
-		closedir($handle);
-
-		// Sort the files by name again
-		ksort($files);
-		foreach ($files as $file)
-		{
-			// Get file name encoding
-			$encoding = mb_detect_encoding($file, ['UTF-8', 'ISO-8859-1', 'Windows-1252'], true);
-			$template->assign_block_vars('imagerow', [
-				'FILE_NAME'	=> $encoding === 'UTF-8' ? $file : mb_convert_encoding($file, 'UTF-8', $encoding),
-			]);
+			$template->assign_block_vars('imagerow', array(
+				'FILE_KEY'	=> $key,
+				'FILE_NAME'	=> $file['name'],
+			));
 		}
 
 		$template->assign_vars(array(
@@ -403,59 +139,337 @@ class main_module
 		));
 	}
 
-	function create_import_schema($import_schema, $album_id, $user_row, $start_time, $num_offset, $done_images, $todo_images, $image_name, $filename, $images)
+	/**
+	 * Resolve selections against the actual directory entries. Preserve the bytes of
+	 * legacy and decomposed filenames even when phpBB normalises submitted UTF-8.
+	 */
+	private function import_files()
+	{
+		global $gallery_url, $gallery_config;
+
+		$directory = $gallery_url->path('import');
+		$files = array();
+		foreach (new \FilesystemIterator($directory) as $entry)
+		{
+			$extension = strtolower($entry->getExtension());
+			$extension = ($extension === 'jpeg') ? 'jpg' : $extension;
+			if (!in_array($extension, array('jpg', 'png', 'gif', 'webp'), true) || !$gallery_config->get('allow_' . $extension) ||
+				$entry->isLink() || !$entry->isFile())
+			{
+				continue;
+			}
+
+			$file = $entry->getFilename();
+			$name = mb_check_encoding($file, 'UTF-8') ? $file : mb_convert_encoding($file, 'UTF-8', 'Windows-1252');
+			$name = utf8_normalize_nfc($name);
+			$display = htmlspecialchars($name, ENT_COMPAT, 'UTF-8');
+			$key = ($file === trim($name)) ? $display : bin2hex($file);
+			$files[$key] = array('name' => $display, 'path' => $entry->getPathname(), 'extension' => $extension);
+		}
+		uksort($files, 'strnatcasecmp');
+		return $files;
+	}
+
+	/**
+	 * Each redirect gets an exclusive, single-use progress file. A short write
+	 * must not replace the previous checkpoint or produce a success redirect.
+	 */
+	private function create_import_schema($batch)
 	{
 		global $gallery_url;
 
-		$import_file = "<?php\n\nif (!defined('IN_PHPBB'))\n{\n	exit;\n}\n\n";
-		$import_file .= "\$album_id = " . $album_id . ";\n";
-		$import_file .= "\$start_time = " . $start_time . ";\n";
-		$import_file .= "\$num_offset = " . $num_offset . ";\n";
-		$import_file .= "\$done_images = " . $done_images . ";\n";
-		$import_file .= "\$todo_images = " . $todo_images . ";\n";
-		// We add a space at the end of the name, to not get troubles with \';
-		$import_file .= "\$image_name = '" . str_replace("'", "{{$import_schema}}", $image_name) . " ';\n";
-		$import_file .= "\$filename = " . (($filename) ? 'true' : 'false') . ";\n";
-		$import_file .= "\$user_data = array(\n";
-		$import_file .= "	'user_id'		=> " . $user_row['user_id'] . ",\n";
-		// We add a space at the end of the name, to not get troubles with \',
-		$import_file .= "	'username'		=> '" . str_replace("'", "{{$import_schema}}", $user_row['username']) . " ',\n";
-		$import_file .= "	'user_colour'	=> '" . $user_row['user_colour'] . "',\n";
-		$import_file .= ");\n";
-		$import_file .= "\$images = array(\n";
-
-		// We need to replace some characters to find the image and not produce syntax errors
-		$replace_chars = array("'", "&amp;");
-		$replace_with = array("{{$import_schema}}", "&");
-
-		foreach ($images as $image_src)
+		$token = bin2hex(random_bytes(16));
+		$path = $gallery_url->path('import') . $token . '.json';
+		$data = json_encode($batch);
+		if ($data === false || !($fp = @fopen($path, 'xb')))
 		{
-			$import_file .= "	'" . str_replace($replace_chars, $replace_with, $image_src) . "',\n";
+			return false;
 		}
-		$import_file .= ");\n\n?" . '>'; // Done this to prevent highlighting editors getting confused!
 
-		// Write to disc
-		if (($gallery_url->_file_exists($import_schema, 'import', '') && $gallery_url->_is_writable($import_schema, 'import', '')) || $gallery_url->_is_writable('', 'import', ''))
+		$written = @fwrite($fp, $data) === strlen($data) && @fflush($fp);
+		if (!@fclose($fp) || !$written)
 		{
-			$written = true;
-			if (!($fp = @fopen($gallery_url->_return_file($import_schema, 'import', ''), 'w')))
+			@unlink($path);
+			return false;
+		}
+		return $token;
+	}
+
+	private function process_import($token)
+	{
+		global $db, $gallery_url, $table_prefix, $user;
+
+		$directory = $gallery_url->path('import');
+		$path = $directory . $token . '.json';
+		if (!preg_match('/^[a-f0-9]{32}$/D', $token) || is_link($path) || !($fp = @fopen($path, 'rb')) ||
+			!flock($fp, LOCK_EX | LOCK_NB) || !is_file($path))
+		{
+			trigger_error($user->lang('MISSING_IMPORT_SCHEMA', $token . '.json') . adm_back_link($this->u_action), E_USER_WARNING);
+		}
+
+		$batch = json_decode(stream_get_contents($fp), true);
+		if (!is_writable($directory) || !isset($batch['album_id'], $batch['user_id'], $batch['start_time'], $batch['num_offset'],
+			$batch['done_images'], $batch['image_name'], $batch['filename'], $batch['images'], $batch['errors']) ||
+			!is_array($batch['images']) || !is_array($batch['errors']))
+		{
+			trigger_error($user->lang('IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
+		}
+
+		// The album or the intended author may have disappeared between requests.
+		$sql = 'SELECT u.username, u.user_colour, u.user_id
+			FROM ' . USERS_TABLE . ' u, ' . $table_prefix . 'gallery_albums a
+			WHERE a.album_id = ' . (int) $batch['album_id'] . '
+				AND u.user_id = ' . (int) $batch['user_id'];
+		$result = $db->sql_query($sql);
+		$author = $db->sql_fetchrow($result);
+		$db->sql_freeresult($result);
+		if (!$author)
+		{
+			trigger_error($user->lang('IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
+		}
+
+		$files = $this->import_files();
+		$prepared = array();
+		$next = null;
+		$saved = false;
+		try
+		{
+			foreach (array_splice($batch['images'], 0, 10) as $key)
 			{
-				$written = false;
+				if (!isset($files[$key]))
+				{
+					$batch['errors'][] = $user->lang('FILE_NOT_FOUND', $key);
+					continue;
+				}
+
+				$file = $files[$key];
+				$data = $this->prepare_image($file, $batch, $author);
+				if (!is_array($data))
+				{
+					$batch['errors'][] = $data;
+					continue;
+				}
+				$prepared[$file['path']] = $data;
+				$batch['done_images']++;
 			}
-			if (!(@fwrite($fp, $import_file)))
+
+			// Persist the next checkpoint before committing this group or removing any originals.
+			$next = $batch['images'] ? $this->create_import_schema($batch) : null;
+			$saved = $next !== false && $this->save_images($prepared, $batch, $path);
+		}
+		finally
+		{
+			fclose($fp);
+			if (!$saved)
 			{
-				$written = false;
+				foreach ($prepared as $data)
+				{
+					@unlink($gallery_url->path('upload') . $data['image_filename']);
+				}
+				if ($next)
+				{
+					@unlink($directory . $next . '.json');
+				}
 			}
-			@fclose($fp);
+		}
+		if (!$saved)
+		{
+			trigger_error($user->lang('IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
+		}
+
+		foreach ($prepared as $source => $data)
+		{
+			@unlink($source);
+		}
+
+		if ($next)
+		{
+			meta_refresh(1, $this->u_action . "&amp;import_schema=$next");
+			trigger_error($user->lang('IMPORT_DEBUG_MES', $batch['done_images'], count($batch['images'])));
+		}
+		if ($batch['errors'])
+		{
+			trigger_error($user->lang('IMPORT_FINISHED_ERRORS', $batch['done_images']) . implode('<br />', $batch['errors']) . adm_back_link($this->u_action), E_USER_WARNING);
+		}
+		trigger_error($user->lang('IMPORT_FINISHED', $batch['done_images']) . adm_back_link($this->u_action));
+	}
+
+	/** Insert the prepared rows and account for them exactly once. */
+	private function save_images($prepared, $batch, $path)
+	{
+		global $db, $table_prefix, $phpbb_container, $gallery_config, $gallery_album;
+
+		$db->sql_return_on_error(true);
+		$success = false;
+		try
+		{
+			if (!$db->sql_transaction('begin'))
+			{
+				return false;
+			}
+			foreach ($prepared as $data)
+			{
+				$sql = 'INSERT INTO ' . $table_prefix . 'gallery_images ' . $db->sql_build_array('INSERT', $data);
+				if (!$db->sql_query($sql) || $db->sql_affectedrows() != 1)
+				{
+					return false;
+				}
+			}
+			if ($prepared)
+			{
+				$image_user = $phpbb_container->get('phpbbgallery.core.user');
+				$image_user->set_user_id($batch['user_id']);
+				if (!$image_user->update_images(count($prepared)) || !$db->get_transaction())
+				{
+					return false;
+				}
+				$gallery_config->inc('num_images', count($prepared));
+				$gallery_album->update_info($batch['album_id']);
+			}
+			$success = $db->get_transaction() && @unlink($path) && $db->sql_transaction('commit');
+			return $success;
+		}
+		finally
+		{
+			if (!$success && $db->get_transaction())
+			{
+				$db->sql_transaction('rollback');
+			}
+			$db->sql_return_on_error(false);
 		}
 	}
 
-	function log_import_error($import_schema, $error)
+	/**
+	 * Prepare a copy for insertion. Return the row or a localised per-file error.
+	 * The source stays untouched until the batch and its counts have committed.
+	 */
+	private function prepare_image($file, $batch, $author)
 	{
-		global $gallery_url;
+		global $user, $gallery_url, $gallery_config, $phpbb_container, $phpbb_dispatcher;
 
-		$error_file = $gallery_url->_return_file($import_schema . '_errors', 'import', '');
-		$content = @file_get_contents($error_file);
-		file_put_contents($error_file, $content .= (($content) ? "\n" : '') . $error);
+		$source = $file['path'];
+		$name = $file['name'];
+		$info = @getimagesize($source);
+		if (!$info || empty($info['mime']))
+		{
+			return $name . ' &ndash; ' . $user->lang('NOT_ALLOWED_FILE_TYPE');
+		}
+		if ($info['mime'] !== \phpbbgallery\core\file\file::mimetype_by_filename($name))
+		{
+			return $user->lang('FILETYPE_MIMETYPE_MISMATCH', $name, $info['mime']);
+		}
+
+		$image_filename = bin2hex(random_bytes(16)) . '.' . $file['extension'];
+		$file_link = $gallery_url->path('upload') . $image_filename;
+		$error = $user->lang('IMPORT_FILE_FAILED', $name);
+		$keep = false;
+		try
+		{
+			$size = @filesize($source);
+			if (!$size || !@copy($source, $file_link) || $size !== @filesize($file_link))
+			{
+				return $error;
+			}
+
+			$image_tools = $phpbb_container->get('phpbbgallery.core.file.tool');
+			$max_width = $gallery_config->get('max_width');
+			$max_height = $gallery_config->get('max_height');
+			$image_tools->set_image_options($gallery_config->get('max_filesize'), $max_height, $max_width);
+			// This service, including its decoded pixels and resize flag, is shared.
+			$image_tools->set_image_data($file_link, '', $size, true);
+
+			$additional_sql_data = array();
+			/**
+			* Event to trigger before mass update
+			*
+			* @event phpbbgallery.acpimport.update_image_before
+			* @var	array	additional_sql_data		array of additional sql_data
+			* @var	string	file_link				String with real file link
+			* @since 1.2.0
+			*/
+			$vars = array('additional_sql_data', 'file_link');
+			extract($phpbb_dispatcher->trigger_event('phpbbgallery.acpimport.update_image_before', compact($vars)));
+
+			if ($gallery_config->get('allow_resize') && ($info[0] > $max_width || $info[1] > $max_height) &&
+				!$this->resize_image($image_tools, $file_link))
+			{
+				return $error;
+			}
+			$file_updated = (bool) $image_tools->resized;
+
+			/**
+			* Event to trigger before mass update
+			*
+			* @event phpbbgallery.acpimport.update_image
+			* @var	array	additional_sql_data		array of additional sql_data
+			* @var	bool	file_updated			is file resized
+			* @since 1.2.0
+			*/
+			$vars = array('additional_sql_data', 'file_updated');
+			extract($phpbb_dispatcher->trigger_event('phpbbgallery.acpimport.update_image', compact($vars)));
+
+			if ($batch['filename'] || $batch['image_name'] === '')
+			{
+				$title = str_replace('_', ' ', substr($name, 0, strrpos($name, '.')));
+			}
+			else
+			{
+				$title = str_replace('{NUM}', $batch['num_offset'] + $batch['done_images'], $batch['image_name']);
+			}
+
+			$row = array(
+				'image_filename'		=> $image_filename,
+				'image_name'			=> $title,
+				'image_name_clean'		=> utf8_clean_string($title),
+				'image_desc'			=> '',
+				'image_desc_uid'		=> '',
+				'image_desc_bitfield'	=> '',
+				'image_user_id'			=> $author['user_id'],
+				'image_username'		=> $author['username'],
+				'image_username_clean'	=> utf8_clean_string($author['username']),
+				'image_user_colour'		=> $author['user_colour'],
+				'image_user_ip'			=> $user->ip,
+				'image_time'			=> $batch['start_time'] + $batch['done_images'],
+				'image_album_id'		=> $batch['album_id'],
+				'image_status'			=> (int) \phpbbgallery\core\block::STATUS_APPROVED,
+				'filesize_upload'		=> filesize($file_link),
+			);
+			$row = array_merge($row, $additional_sql_data);
+			$keep = true;
+			return $row;
+		}
+		finally
+		{
+			if (!$keep)
+			{
+				@unlink($file_link);
+			}
+		}
+	}
+
+	/** GD can return false or throw on damaged data, even with a readable header. */
+	private function resize_image($tools, $path)
+	{
+		try
+		{
+			@$tools->read_image();
+			if (!$tools->image)
+			{
+				return false;
+			}
+			@$tools->resize_image($tools->max_width, $tools->max_height);
+			if (!$tools->resized || !$tools->image || @$tools->write_image($path, -1, true) === false)
+			{
+				return false;
+			}
+		}
+		catch (\Error $e)
+		{
+			return false;
+		}
+
+		clearstatcache(true, $path);
+		$saved = @getimagesize($path);
+		return $saved && $saved[0] == $tools->image_size['width'] && $saved[1] == $tools->image_size['height'];
 	}
 }
