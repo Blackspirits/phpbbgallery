@@ -90,7 +90,9 @@ def server(board, debug=False):
         sock.bind(('127.0.0.1', 0))
         addr, port = sock.getsockname()
     host = f'{addr}:{port}'
-    args = PHP.copy()
+    # Failure fixtures replace PHP files between requests on this disposable board.
+    # The built-in web server can use OPcache even when opcache.enable_cli is off.
+    args = [*PHP, '-d', 'opcache.enable=0']
     if debug:
         helper = board.parent / 'debug.php'
         helper.write_text("<?php define('DEBUG',true); define('PHPBB_ENVIRONMENT','development');")

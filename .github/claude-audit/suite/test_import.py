@@ -5,7 +5,6 @@ import json
 import re
 import socket
 import tempfile
-import time
 import unittest
 from urllib.parse import urlsplit
 
@@ -211,15 +210,16 @@ class ImportTest(unittest.TestCase):
         f = self.f
         image(f.inbox / 'one.jpg', 'red')
         image(f.inbox / 'two.jpg', 'blue')
+        # Freeze the importer's clock only. The phpBB form token still uses real time.
+        module = f.board / 'ext/phpbbgallery/acpimport/acp/main_module.php'
+        module.write_text(module.read_text() + "\nfunction time() { return 1700000000; }\n")
         first, second = import_form(f), import_form(f)
-        time.sleep(2.02 - time.time() % 1)
-        one, _ = queue(f, first, ['one.jpg'], wait=False)
+        one, _ = queue(f, first, ['one.jpg'])
         two, _ = queue(f, second, ['two.jpg'], wait=False)
         self.assertTrue(one and two)
         self.assertNotEqual(one, two)
         starts = [json.loads(path.read_text())['start_time'] for path in f.inbox.glob('*.json')]
-        self.assertEqual(len(starts), 2)
-        self.assertEqual(starts[0], starts[1])
+        self.assertEqual(starts, [1700000000, 1700000000])
         f.visit(one)
         self.assertEqual(colour(f.source / f.value('SELECT image_filename FROM g_gallery_images')), 'vermelho')
         self.assertTrue((f.inbox / 'two.jpg').exists())

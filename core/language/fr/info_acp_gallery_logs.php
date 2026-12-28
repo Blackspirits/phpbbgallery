@@ -52,7 +52,6 @@ $lang = array_merge($lang, array(
 
 	'LOG_ALBUM_ADD'							=> '<strong>Nouvel album créé</strong><br />» %s',
 	'LOG_ALBUM_DEL_ALBUM'					=> '<strong>Album supprimé</strong><br />» %s',
-	'LOG_ALBUM_FILE_DELETE_FAILED' => 'Impossible d’effacer le fichier <strong>%s</strong> après la suppression de l’album.',
 	'LOG_ALBUM_DEL_ALBUMS'					=> '<strong>Album et ses sous-albums supprimés</strong><br />» %s',
 	'LOG_ALBUM_DEL_MOVE_ALBUMS'				=> '<strong>Album supprimé et ses sous-albums déplacés</strong> vers %1$s<br />» %2$s',
 	'LOG_ALBUM_DEL_MOVE_IMAGES'				=> '<strong>Album supprimé et ses images déplacées </strong> vers %1$s<br />» %2$s',
@@ -62,6 +61,7 @@ $lang = array_merge($lang, array(
 	'LOG_ALBUM_DEL_IMAGES_ALBUMS'			=> '<strong>Album, ses sous-albums et images supprimés</strong><br />» %s',
 	'LOG_ALBUM_DEL_IMAGES_MOVE_ALBUMS'		=> '<strong>Album et ses images supprimé, sous-albums déplacés</strong> vers %1$s<br />» %2$s',
 	'LOG_ALBUM_EDIT'						=> '<strong>Détails de l’album modifiés</strong><br />» %s',
+	'LOG_ALBUM_FILE_DELETE_FAILED' => 'Impossible d’effacer le fichier <strong>%s</strong> après la suppression de l’album.',
 	'LOG_ALBUM_MOVE_DOWN'					=> '<strong>Album déplacé</strong> %1$s <strong>en-dessous de</strong> %2$s',
 	'LOG_ALBUM_MOVE_UP'						=> '<strong>Album déplacé</strong> %1$s <strong>au-dessus de</strong> %2$s',
 	'LOG_ALBUM_SYNC'						=> '<strong>Album resynchronisé</strong><br />» %s',

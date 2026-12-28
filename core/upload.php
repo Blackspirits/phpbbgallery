@@ -583,7 +583,7 @@ class upload
 			if ($rotation_error)
 			{
 				$this->file->remove();
-				$this->new_error($this->language->lang($rotation_error));
+				$this->new_error($this->image_size_error($rotation_error));
 				return false;
 			}
 			$this->file->height = $this->tools->image_size['height'];
@@ -606,7 +606,7 @@ class upload
 			else
 			{
 				$this->file->remove();
-				$this->new_error($this->language->lang('UPLOAD_ERROR', $this->file->get('uploadname'), $this->language->lang('UPLOAD_IMAGE_SIZE_TOO_BIG')));
+				$this->new_error($this->language->lang('UPLOAD_ERROR', $this->file->get('uploadname'), $this->image_size_error('UPLOAD_IMAGE_SIZE_TOO_BIG')));
 				return false;
 			}
 		}
@@ -635,6 +635,16 @@ class upload
 		return $this->file_to_database($additional_sql_data);
 	}
 
+	private function image_size_error($error)
+	{
+		$message = $this->language->lang($error);
+		if ($error === 'UPLOAD_IMAGE_SIZE_TOO_BIG')
+		{
+			$message .= ' (' . $this->language->lang('MAX_DIMENSIONS') . ' ' . (int) $this->gallery_config->get('max_width') . ' × ' . (int) $this->gallery_config->get('max_height') . ')';
+		}
+		return $message;
+	}
+
 	/**
 	 * Prepare file on second upload step.
 	 * You can still rotate the image there.
@@ -653,7 +663,7 @@ class upload
 			$rotation_error = $this->tools->rotate_image($this->get_rotating(), false);
 			if ($rotation_error)
 			{
-				$this->new_error($this->language->lang($rotation_error));
+				$this->new_error($this->image_size_error($rotation_error));
 				return null;
 			}
 		}

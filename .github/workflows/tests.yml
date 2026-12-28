@@ -64,6 +64,26 @@ jobs:
                   ref: 10356c2c3be3804402c7616e18bb53d54c02f143
                   path: .phpbb
                   persist-credentials: false
+            - name: Verify the distribution ZIP and the EXIF template
+              run: |
+                  git archive --format=zip --output="$RUNNER_TEMP/gallery.zip" HEAD
+                  python3 - "$RUNNER_TEMP/gallery.zip" <<'PY'
+                  from pathlib import Path
+                  import sys
+                  from zipfile import ZipFile
+
+                  template = 'exif/styles/prosilver/template/event/gallery_viewimage_details.html'
+                  with ZipFile(sys.argv[1]) as archive:
+                      if archive.testzip() is not None:
+                          sys.exit('Corrupted Gallery archive')
+                      if any(name.lower().endswith('.bkp') for name in archive.namelist()):
+                          sys.exit('Backup file in the distribution ZIP')
+                      for name in [template, 'core/composer.json', 'acpimport/composer.json',
+                                   'acpcleanup/composer.json', 'exif/composer.json']:
+                          content = archive.read(name)
+                          if not content or content != Path(name).read_bytes():
+                              sys.exit('Missing or changed distribution file: ' + name)
+                  PY
             - name: Check ZIP results in the quick upload widget
               run: |
                   npm install --prefix "$RUNNER_TEMP/quick-client" --ignore-scripts --no-audit --no-fund playwright-core@1.62.1

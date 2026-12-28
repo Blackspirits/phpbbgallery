@@ -36,7 +36,6 @@ $lang = array_merge($lang, array(
 
 	'LOG_ALBUM_ADD'							=> '<strong>Nuovo album creato</strong><br />» %s',
 	'LOG_ALBUM_DEL_ALBUM'					=> '<strong>Album cancellato</strong><br />» %s',
-	'LOG_ALBUM_FILE_DELETE_FAILED' => 'Impossibile rimuovere il file <strong>%s</strong> dopo l’eliminazione dell’album.',
 	'LOG_ALBUM_DEL_ALBUMS'					=> '<strong>Cancellato album e relativi sotto-album</strong><br />» %s',
 	'LOG_ALBUM_DEL_MOVE_ALBUMS'				=> '<strong>Cancellato album e spostati sottoalbum</strong> a %1$s<br />» %2$s',
 	'LOG_ALBUM_DEL_MOVE_IMAGES'				=> '<strong>Cancellato album e spostate immagini </strong> per %1$s<br />» %2$s',
@@ -46,6 +45,7 @@ $lang = array_merge($lang, array(
 	'LOG_ALBUM_DEL_IMAGES_ALBUMS'			=> '<strong>Cancellato album, immagini e sottoalbum</strong><br />» %s',
 	'LOG_ALBUM_DEL_IMAGES_MOVE_ALBUMS'		=> '<strong>Cancellato album e immagini, spostati sottoalbum</strong> a %1$s<br />» %2$s',
 	'LOG_ALBUM_EDIT'						=> '<strong>Modificato dettagli album</strong><br />» %s',
+	'LOG_ALBUM_FILE_DELETE_FAILED' => 'Impossibile rimuovere il file <strong>%s</strong> dopo l’eliminazione dell’album.',
 	'LOG_ALBUM_MOVE_DOWN'					=> '<strong>Spostato album</strong> %1$s <strong>sotto</strong> %2$s',
 	'LOG_ALBUM_MOVE_UP'						=> '<strong>Spostato album</strong> %1$s <strong>sopra</strong> %2$s',
 	'LOG_ALBUM_SYNC'						=> '<strong>Sincronizzato album</strong><br />» %s',

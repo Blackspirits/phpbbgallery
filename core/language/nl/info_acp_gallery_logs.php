@@ -36,7 +36,6 @@ $lang = array_merge($lang, array(
 
 	'LOG_ALBUM_ADD'							=> '<strong>Nieuw album aangemaakt</strong><br />» %s',
 	'LOG_ALBUM_DEL_ALBUM'					=> '<strong>Album verwijderd</strong><br />» %s',
-	'LOG_ALBUM_FILE_DELETE_FAILED' => 'Het bestand <strong>%s</strong> kon na het verwijderen van het album niet worden verwijderd.',
 	'LOG_ALBUM_DEL_ALBUMS'					=> '<strong>Album met subalbums verwijderd</strong><br />» %s',
 	'LOG_ALBUM_DEL_MOVE_ALBUMS'				=> '<strong>Album verwijderd en subalbums verplaatst</strong> naar %1$s<br />» %2$s',
 	'LOG_ALBUM_DEL_MOVE_IMAGES'				=> '<strong>Album verwijderd en afbeeldingen verplaatst</strong> naar %1$s<br />» %2$s',
@@ -46,6 +45,7 @@ $lang = array_merge($lang, array(
 	'LOG_ALBUM_DEL_IMAGES_ALBUMS'			=> '<strong>Album verwijderd, samen met zijn afbeeldingen en subalbums</strong><br />» %s',
 	'LOG_ALBUM_DEL_IMAGES_MOVE_ALBUMS'		=> '<strong>Album met afbeeldingen verwijderd, subalbums verplaatst</strong> naar %1$s<br />» %2$s',
 	'LOG_ALBUM_EDIT'						=> '<strong>Album details gewijzigd</strong><br />» %s',
+	'LOG_ALBUM_FILE_DELETE_FAILED' => 'Het bestand <strong>%s</strong> kon na het verwijderen van het album niet worden verwijderd.',
 	'LOG_ALBUM_MOVE_DOWN'					=> '<strong>Album verplaatst</strong> %1$s <strong>beneden</strong> %2$s',
 	'LOG_ALBUM_MOVE_UP'						=> '<strong>Album verplaatst</strong> %1$s <strong>boven</strong> %2$s',
 	'LOG_ALBUM_SYNC'						=> '<strong>Album gesynchroniseerd</strong><br />» %s',

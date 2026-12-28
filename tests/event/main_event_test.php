@@ -232,31 +232,18 @@ class main_event_test extends \phpbb_database_test_case
 		$this->config['phpbb_gallery_rrc_profile_items'] = 3;
 		$this->config['phpbb_gallery_profile_user_images'] = $profile_user_images;
 		$this->set_listener();
-		if (!$profile_mode && !$profile_user_images)
-		{
-			$this->gallery_search->expects($this->never())->method('random');
-			$this->gallery_search->expects($this->never())->method('recent');
-			$this->template->expects($this->never())->method('assign_vars');
-		}
-		if ($profile_mode == 2 || $profile_mode == 3)
-		{
-			$this->gallery_search->expects($this->once())
-				->method('random');
-		}
-		if ($profile_mode == 1 || $profile_mode == 3)
-		{
-			$this->gallery_search->expects($this->once())
-				->method('recent');
-		}
-		if ($profile_user_images == 1)
-		{
-			$this->template->expects($this->once())
-				->method('assign_vars')
-				->with(array(
-					'U_GALLERY_IMAGES_ALLOW'	=> true,
-					'U_GALLERY_IMAGES'	=> 0
-				));
-		}
+		$this->gallery_search->expects(in_array($profile_mode, array(2, 3), true) ? $this->once() : $this->never())
+			->method('random')
+			->with(3, 2, 'rrc_profile_display', 'RANDOM_IMAGES', ' ');
+		$this->gallery_search->expects(in_array($profile_mode, array(1, 3), true) ? $this->once() : $this->never())
+			->method('recent')
+			->with(3, -1, 2, 'rrc_profile_display', 'RECENT_IMAGES', ' ');
+		$this->template->expects($profile_user_images ? $this->once() : $this->never())
+			->method('assign_vars')
+			->with(array(
+				'U_GALLERY_IMAGES_ALLOW'	=> true,
+				'U_GALLERY_IMAGES'	=> 0,
+			));
 		$dispatcher = new \Symfony\Component\EventDispatcher\EventDispatcher();
 		$dispatcher->addListener('core.memberlist_view_profile', array($this->listener, 'user_profile_galleries'));
 		$dispatcher->dispatch('core.memberlist_view_profile', $event);

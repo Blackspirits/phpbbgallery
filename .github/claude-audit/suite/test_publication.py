@@ -31,6 +31,9 @@ class PublicationTest(unittest.TestCase):
         f.role(self.album)
         f.config('allow_rotate', 1)
         f.config('num_uploads', 2)
+        # The first login can load and cache the upload service in the PHP server.
+        if self._testMethodName == 'test_missing_upload_file_is_not_published_or_credited':
+            self.inject_staged_file_removal()
         f.login()
         self.path = f'app.php/gallery/album/{self.album}/upload'
 
@@ -112,17 +115,28 @@ class PublicationTest(unittest.TestCase):
                 self.assertEqual(f.status, 200)
                 self.assertIn('photo%d' % n, page.text_content())
 
-    def test_missing_upload_file_is_not_published_or_credited(self):
-        f = self.f
-        before = set(f.source.iterdir())
-        # Lose the staged file just before obtaining its stored size.
-        module = f.board / 'ext/phpbbgallery/core/upload.php'
+    def inject_staged_file_removal(self):
+        module = self.f.board / 'ext/phpbbgallery/core/upload.php'
         source = module.read_text()
         marker = 'return $this->file_to_database($additional_sql_data);'
         self.assertEqual(source.count(marker), 1)
-        module.write_text(source.replace(marker, "unlink($this->file->get('destination_file'));" + marker))
+        module.write_text(source.replace(marker, """
+            if (unlink($this->file->get('destination_file'))) {
+                file_put_contents('removed-staged-file', $this->file->get('uploadname'));
+            }
+        """ + marker))
+
+    def test_missing_upload_file_is_not_published_or_credited(self):
+        f = self.f
+        before = set(f.source.iterdir())
+        marker = f.board / 'removed-staged-file'
+        self.assertFalse(marker.exists())
         _, response = f.upload(self.album, 'gone.jpg', jpeg(), quick=True)
+        self.assertTrue(marker.is_file(), 'The fixture did not remove the staged upload')
+        self.assertEqual(marker.read_text(), 'gone.jpg')
         self.assertEqual(len(response), 1)
+        self.assertIn('error', response[0])
+        self.assertNotIn('url', response[0])
         self.assertIn('gone.jpg', response[0]['error'])
         self.assertFalse(f.value('SELECT COUNT(*) FROM g_gallery_images'))
         self.assertEqual(set(f.source.iterdir()), before)

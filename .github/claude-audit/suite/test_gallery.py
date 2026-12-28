@@ -91,6 +91,7 @@ class GalleryTests(unittest.TestCase):
     def test_failed_rotation_keeps_only_the_failed_upload_pending(self):
         f, album = self.forum()
         f.config('allow_rotate', 1)
+        f.config('max_width', 1500)
         f.config('max_height', 1024)
         f.login()
         edit = self.upload_edit_form(f, album, [('wide.jpg', jpeg((1200, 900))), ('small.jpg', jpeg())])
@@ -102,7 +103,7 @@ class GalleryTests(unittest.TestCase):
         doc = f.submit(edit, **{'rotate[0]': '90', 'image_name[0]': 'New name', 'message[0]': 'New description',
                                 'rotate[1]': '90', 'image_name[1]': 'Ready', 'submit': 'Submit'})
         self.assertEqual(f.status, 200)
-        self.assertIn('dimension size is too large', doc.text_content())
+        self.assertIn('dimension size is too large (Maximum dimensions 1500 × 1024)', doc.text_content())
         self.assertEqual(f.sql(row, first).fetchone(), before)
         self.assertEqual(original.read_bytes(), data)
         self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_watch WHERE image_id=?', first), 0)
