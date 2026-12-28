@@ -6,12 +6,14 @@ import subprocess
 import sys
 import time
 
-HEAD = '18bee00c3210e1752057dcd096d5b662ae13866a'
+HEAD = '9ababb12322fad39a7d163338443e52b56559fb7'
 GROUPS = {'funcionais': [],
  'importacao': ['test_import_recovery', 'test_import'],
  'testes-importacao': ['test_import', 'test_import_recovery'],
  'limpeza': ['test_cleanup'],
- 'testes-limpeza': ['test_cleanup', 'test_gallery.GalleryTests.test_failed_write_preserves_the_original_and_title'],
+ 'testes-limpeza': ['test_cleanup',
+                    'test_gallery.GalleryTests.test_failed_write_preserves_the_original_and_title',
+                    'test_review_followup.ReviewFollowupTest.test_rejected_rotation_can_be_retried_after_restoring_write_access'],
  'albuns': ['test_album_transaction',
             'test_album_operations',
             'test_albums',
@@ -22,10 +24,6 @@ GROUPS = {'funcionais': [],
  'concursos': ['test_albums', 'test_album_operations', 'test_gallery.GalleryTests.test_upload_window'],
  'envio': ['test_gallery', 'test_publication'],
  'rotacao': ['test_gallery', 'test_album_operations', 'test_publication'],
- 'integracao': ['test_gallery',
-                'test_review_followup',
-                'test_publication',
-                'test_import.ImportTest.test_rejected_png_with_jpeg_extension_leaves_no_files_or_rows'],
  'imagens-gestao': ['test_albums', 'test_review_followup'],
  'exif': ['test_exif',
           'test_gallery.GalleryTests.test_exif_visibility_and_jpeg_extension',
@@ -33,10 +31,7 @@ GROUPS = {'funcionais': [],
  'ci': [],
  'phpunit': [],
  'publicacao': ['test_publication', 'test_review_followup'],
- 'idiomas': ['test_album_operations']}
-
-
-GROUPS.update({'galeria-envios': ['test_gallery.GalleryTests.test_failed_write_preserves_the_original_and_title',
+ 'galeria-envios': ['test_gallery.GalleryTests.test_failed_write_preserves_the_original_and_title',
                     'test_gallery.GalleryTests.test_resize_failure_identifies_the_file_and_leaves_no_record',
                     'test_gallery.GalleryTests.test_resize_narrow_photo',
                     'test_gallery.GalleryTests.test_quick_upload_preference_and_resized_bytes',
@@ -45,21 +40,7 @@ GROUPS.update({'galeria-envios': ['test_gallery.GalleryTests.test_failed_write_p
                     'test_gallery.GalleryTests.test_stats_repair_incorrect_nonzero_size',
                     'test_gallery.GalleryTests.test_upload_window',
                     'test_gallery.GalleryTests.test_empty_zip_reports_the_archive_and_preserves_existing_files',
-                    'test_publication.PublicationTest.test_quota_retry_preserves_each_rotation_and_caption',
-                    'test_publication.PublicationTest.test_failed_plain_update_does_not_lose_the_first_credit',
-                    'test_publication.PublicationTest.test_mixed_quick_upload_returns_successes_and_errors',
-                    'test_publication.PublicationTest.test_missing_upload_file_is_not_published_or_credited',
-                    'test_publication.PublicationTest.test_missing_source_between_steps_cannot_be_published',
-                    'test_publication.PublicationTest.test_file_removed_during_publication_rolls_back_credits_and_draft',
-                    'test_publication.PublicationTest.test_missing_source_in_mixed_batch_only_publishes_surviving_photo',
-                    'test_publication.PublicationTest.test_quick_zip_publishes_only_valid_entries_that_fit',
-                    'test_publication.PublicationTest.test_rejected_quick_update_leaves_no_pending_copy',
-                    'test_publication.PublicationTest.test_credit_write_failure_rolls_back_the_claim',
-                    'test_publication.PublicationTest.test_moderation_rechecks_a_reduced_album_limit',
-                    'test_publication.PublicationTest.test_double_submit_counts_once_even_with_spare_capacity',
-                    'test_publication.PublicationTest.test_double_submit_with_rotation_cannot_overwrite_the_winner',
-                    'test_publication.PublicationTest.test_last_album_slot',
-                    'test_publication.PublicationTest.test_last_member_slot_with_rotation'],
+                    'test_publication'],
  'galeria-testes': ['test_gallery.GalleryTests.test_edit_validation_and_saved_file',
                     'test_gallery.GalleryTests.test_failed_rotation_keeps_only_the_failed_upload_pending',
                     'test_gallery.GalleryTests.test_rotation_unavailable_does_not_publish_upload',
@@ -68,19 +49,19 @@ GROUPS.update({'galeria-envios': ['test_gallery.GalleryTests.test_failed_write_p
                     'test_gallery.GalleryTests.test_rotation_handles_commit_failure_and_lost_reply',
                     'test_gallery.GalleryTests.test_rotation_of_png_gif_and_webp',
                     'test_gallery.GalleryTests.test_imagerotate_returning_false_keeps_photo_pending',
-                    'test_import.ImportTest.test_rejected_png_with_jpeg_extension_leaves_no_files_or_rows'],
- 'painel': ['test_review_followup.ReviewFollowupTest.test_acp_reactivation_uses_the_installed_phpbb_success_messages',
-            'test_review_followup.ReviewFollowupTest.test_disapproval_delivers_one_notification_per_author_and_album',
-            'test_review_followup.ReviewFollowupTest.test_rejected_rotation_can_be_retried_after_restoring_write_access',
-            'test_review_followup.ReviewFollowupTest.test_personal_album_deletion_keeps_other_public_photos_and_counts',
-            'test_review_followup.ReviewFollowupTest.test_personal_subalbum_late_unlink_failure_keeps_parent_and_warns_member',
-            'test_review_followup.ReviewFollowupTest.test_personal_deletion_failed_photo_removal_preserves_the_whole_tree',
-            'test_review_followup.ReviewFollowupTest.test_personal_directory_filters_and_pagination'],
+                    'test_import.ImportTest.test_rejected_png_with_jpeg_extension_leaves_no_files_or_rows',
+                    'test_gallery.GalleryTests.test_guest_name_survives_upload_and_retry'],
+ 'painel': ['test_review_followup', 'test_albums'],
  'subscricoes': ['test_gallery.GalleryTests.test_subscription_labels_preserve_quotes_and_entities',
                  'test_gallery.GalleryTests.test_accessible_subscription_pages',
                  'test_gallery.GalleryTests.test_exif_visibility_and_jpeg_extension',
                  'test_gallery.GalleryTests.test_exif_cache_survives_resize_and_reads_legacy_metadata',
-                 'test_review_followup.ReviewFollowupTest.test_duplicate_subscription_titles_have_distinct_accessible_names']})
+                 'test_review_followup.ReviewFollowupTest.test_duplicate_subscription_titles_have_distinct_accessible_names',
+                 'test_review_followup.ReviewFollowupTest.test_upload_date_label_in_album_and_search'],
+ 'idiomas-limpeza': ['test_cleanup'],
+ 'idiomas-importacao': ['test_import'],
+ 'idiomas-core': ['test_album_operations'],
+ 'idiomas-galeria': ['test_album_operations']}
 
 def measure(part):
     # This function runs only inside the networkless, read-only test container.
@@ -132,6 +113,12 @@ def measure(part):
         for key, passed in comparisons.items():
             tests[key] = 'pass' if passed else 'fail'
         data['executed'] += len(comparisons)
+    if part == 'ci':
+        result = subprocess.run([sys.executable, '-m', 'unittest',
+            'test_review.TestReview.test_epv_requires_a_complete_success_summary_and_zero_exit'],
+            cwd=SOURCE / '.github/claude-audit', capture_output=True, timeout=60)
+        tests['EPV_success_and_failure_summaries'] = 'pass' if result.returncode == 0 else 'fail'
+        data['executed'] += 1
     if part == 'imagens-gestao':
         from run import install, service_checks
         with tempfile.TemporaryDirectory() as work:
