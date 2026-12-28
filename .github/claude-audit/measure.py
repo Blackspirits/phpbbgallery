@@ -6,7 +6,7 @@ import subprocess
 import sys
 import time
 
-HEAD = 'b5370f82f07a97d484561a0944dde7315c8e6c03'
+HEAD = '3807111be3f1703432225fa717809f08ea9e4da1'
 GROUPS = {'funcionais': [],
  'importacao': ['test_import_recovery', 'test_import'],
  'testes-importacao': ['test_import', 'test_import_recovery'],
@@ -16,10 +16,13 @@ GROUPS = {'funcionais': [],
             'test_album_operations',
             'test_albums',
             'test_review_followup.ReviewFollowupTest.test_personal_directory_filters_and_pagination'],
- 'concursos': ['test_albums', 'test_album_operations'],
+ 'concursos': ['test_albums', 'test_album_operations', 'test_gallery.GalleryTests.test_upload_window'],
  'envio': ['test_gallery', 'test_publication'],
  'rotacao': ['test_gallery', 'test_album_operations', 'test_publication'],
- 'integracao': ['test_gallery', 'test_review_followup', 'test_publication'],
+ 'integracao': ['test_gallery',
+                'test_review_followup',
+                'test_publication',
+                'test_import.ImportTest.test_rejected_png_with_jpeg_extension_leaves_no_files_or_rows'],
  'imagens-gestao': ['test_albums', 'test_review_followup'],
  'exif': ['test_exif',
           'test_gallery.GalleryTests.test_exif_visibility_and_jpeg_extension',

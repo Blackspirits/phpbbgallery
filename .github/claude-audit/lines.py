@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 BASE = 'd123ada0d5895763506c8fd102e8d5d9d192234c'
-HEAD = 'b5370f82f07a97d484561a0944dde7315c8e6c03'
+HEAD = '3807111be3f1703432225fa717809f08ea9e4da1'
 REPO = 'Blackspirits/phpbbgallery'
 GROUPS = {'funcionais': [115, 116, 117],
  'importacao': [37, 38, 39, 40, 41, 42, 43, 44, 45, 46],
@@ -354,7 +354,13 @@ FIXES = {'funcionais': {'F-037': ('3.4.3',
                     'T07': ('B230 de cd1148f',
                             'Aprovação em vários álbuns',
                             'Confere que a quota de um álbum não oculta aprovações nem impede processar o outro, em '
-                            'ambas as ordens, incluindo logs, mensagens, duplicação e totais.')},
+                            'ambas as ordens, incluindo logs, mensagens, duplicação e totais.'),
+                    'T10': ('B241 de b5370f8',
+                            'Recusa com falha posterior no disco',
+                            'Confere que o moderador recebe um aviso e que a recusa confirmada pela BD fica registada '
+                            'uma única vez mesmo quando unlink falha. Distingue pré-validação, falha depois do commit, '
+                            'reversão e concorrência. Lê '
+                            'test_disapproval_logs_committed_removal_even_when_unlink_fails.')},
  'exif': {'F-024': ('3.4.3',
                     'Visibilidade inicial dos dados EXIF',
                     'Na mesma foto JPG, alterar user_viewexif alterna o estado inicial do painel EXIF no prosilver? '
@@ -416,7 +422,13 @@ FIXES = {'funcionais': {'F-037': ('3.4.3',
                         'Verifica se a imagem desaparecida ou vazia entre o envio e a confirmação pode ainda ser '
                         'publicada ou creditada. Inspeciona core/image/image.php::publish_upload sob o bloqueio, '
                         'core/upload.php, o formulário, as notificações, a reposição do ficheiro e o lote misto. Corre '
-                        'os dois casos novos de test_publication.py.')},
+                        'os dois casos novos de test_publication.py.'),
+                'T11': ('B247 de b5370f8',
+                        'Avisos de quota no cliente',
+                        'O phpBB emite JSON com MESSAGE_TEXT nas recusas por quota do álbum ou do membro. Confere se o '
+                        'cliente continua a mostrar Empty file upload result ou se apresenta a explicação ao '
+                        'utilizador. Verifica o formato HTML, ordem e erros de ZIP. O teste Chromium é externo à tua '
+                        'execução.')},
  'idiomas': {'A03': ('B177',
                      'Cache de álbuns e avisos',
                      'Uma leitura concorrente pode repor a árvore antiga depois do commit? Lê core/cache.php e '
@@ -427,12 +439,12 @@ EXPECTED = {'funcionais': 162,
  'testes-importacao': 31,
  'limpeza': 20,
  'testes-limpeza': 21,
- 'albuns': 34,
- 'concursos': 32,
+ 'albuns': 35,
+ 'concursos': 34,
  'envio': 33,
  'rotacao': 41,
- 'integracao': 39,
- 'imagens-gestao': 35,
+ 'integracao': 40,
+ 'imagens-gestao': 36,
  'exif': 9,
  'ci': 4,
  'phpunit': 256,
@@ -447,7 +459,7 @@ def guard():
     data = json.loads(subprocess.check_output(['gh','api',f'repos/{REPO}/pulls/3']))
     check(data['head']['repo']['full_name']==REPO and data['user']['login']=='Blackspirits' and
           data['state']=='open' and not data['merged'] and not data.get('auto_merge') and data['base']['sha']==BASE and
-          data['head']['sha']==HEAD and (data['changed_files'],data['additions'],data['deletions'])==(117,8189,2202),
+          data['head']['sha']==HEAD and (data['changed_files'],data['additions'],data['deletions'])==(117,8252,2202),
           'The review target changed')
 
 def git(*args):
@@ -501,13 +513,13 @@ def manifest():
                 blocks.append((group,path,ranges,lines))
             elif lines:
                 blocks[-1][3].extend(lines)
-    check(counts==expected and len(counts)==117 and len(changes)==10391 and hunks==376,'Incomplete diff')
+    check(counts==expected and len(counts)==117 and len(changes)==10454 and hunks==376,'Incomplete diff')
     result=[]
     for j,(group,path,(minus,plus),lines) in enumerate(blocks,1):
         span=lambda nums: '-' if not nums else str(nums[0]) if len(nums)==1 else str(nums[0])+'–'+str(nums[-1])
         result.append(dict(id=f'B{j:03}',group=group,path=path,removed=len(minus),added=len(plus),
                            old=span(minus),new=span(plus),diff='\n'.join(lines)))
-    check(sum(b['removed'] for b in result)==2202 and sum(b['added'] for b in result)==8189,'Invalid totals')
+    check(sum(b['removed'] for b in result)==2202 and sum(b['added'] for b in result)==8252,'Invalid totals')
     return result
 
 def clean(t):
@@ -618,15 +630,15 @@ def publish(folder,blocks):
     check(len(notes)==len(blocks),'Missing review notes')
     run=f"https://github.com/{REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
     pr=f'https://github.com/{REPO}/pull/'
-    check(len(fixes)==95 and set(fixes)=={k for v in FIXES.values() for k in v},'Incomplete set of verdicts')
+    check(len(fixes)==97 and set(fixes)=={k for v in FIXES.values() for k in v},'Incomplete set of verdicts')
     lines=[f'### [Claude Code · revisão e testes]({run}) · PR #3 · \x60{HEAD[:7]}\x60',
-           f'**117 ficheiros, 8 189 linhas adicionadas e 2 202 removidas**. Os 376 trechos entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Cada grupo declarou ter avaliado todas as linhas e deu uma conclusão por bloco. Esta verificação de cobertura não garante ausência de falhas.',
+           f'**117 ficheiros, 8 252 linhas adicionadas e 2 202 removidas**. Os 376 trechos entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Cada grupo declarou ter avaliado todas as linhas e deu uma conclusão por bloco. Esta verificação de cobertura não garante ausência de falhas.',
            '### Possíveis regressões e outros pontos a confirmar']
     lines.extend(['- '+s for s in issues] or ['Sem problema adicional assinalado pelos revisores.'])
-    for prefix,title,link in [('F','44 pontos originais','2#issuecomment-8093050260'),('O','18 observações anteriores','3#issuecomment-8146133027'),('R','Riscos anteriores e cenários adicionais','3#issuecomment-8147582819'),('A','Outros pontos de 984139d','3#issuecomment-8148833412'),('T','Verificações adicionais e alterações mais recentes','3#issuecomment-8152603937')]:
+    for prefix,title,link in [('F','44 pontos originais','2#issuecomment-8093050260'),('O','18 observações anteriores','3#issuecomment-8146133027'),('R','Riscos anteriores e cenários adicionais','3#issuecomment-8147582819'),('A','Outros pontos de 984139d','3#issuecomment-8148833412'),('T','Verificações adicionais e alterações mais recentes','3#issuecomment-8153077570')]:
         lines.extend(['### ['+title+']('+pr+link+')','\n'.join(fixes[k] for k in sorted(fixes) if k.startswith(prefix))])
     lines.extend(['### Ensaios iniciados por Claude Code',
-           'Os conjuntos de testes em Linux podem sobrepor-se. A lista com os resultados está nos [resumos da revisão]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52310167078).',
+           'Os conjuntos de testes em Linux podem sobrepor-se. A lista com os resultados está nos [resumos da revisão]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52313260281).',
            '| Grupo | Passaram | Falharam ou deram erro | Ignorados |\n|---|---:|---:|---:|\n'+'\n'.join(proof),
            '### Âmbito e limites','\n'.join(limits)])
     intro='\n\n'.join(lines)
