@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 BASE = 'd123ada0d5895763506c8fd102e8d5d9d192234c'
-HEAD = 'a5cabdfb13acec44852c941ef35d2a1b9432b7ff'
+HEAD = '2a86814551b85c51445bc86866704582a898165a'
 REPO = 'Blackspirits/phpbbgallery'
 GROUPS = {'funcionais': [111, 112, 113],
  'importacao': range(36, 46),
@@ -243,7 +243,11 @@ FIXES = {'funcionais': {'F-037': ('3.4.3',
            'R07': ('B182/179',
                    'Quota e lote',
                    'Se a quota diminui entre passos, inclusive para zero, há falsos sucessos, títulos perdidos, '
-                   'duplicações ou ficheiros órfãos? Verifica a escolha de comentários.')},
+                   'duplicações ou ficheiros órfãos? Verifica a escolha de comentários.'),
+           'T04': ('B325',
+                   'Ficheiro perdido antes da inserção',
+                   'Se o ficheiro desaparecer entre o movimento e o registo, há mensagem com o nome, sem registo ou '
+                   'crédito?')},
  'rotacao': {'F-004': ('3.4.3',
                        'Rotação numa edição recusada',
                        'Editar uma foto com título vazio e rotação de 90° preserva o título anterior, as dimensões e '
@@ -271,7 +275,11 @@ FIXES = {'funcionais': {'F-037': ('3.4.3',
              'A05': ('B192',
                      'Mover e rodar na mesma edição',
                      'Pedir rotação e mudança de álbum simultâneas pode deixar a foto rodada após uma recusa? Verifica '
-                     'integridade, metadados e mensagem para o utilizador.')},
+                     'integridade, metadados e mensagem para o utilizador.'),
+             'T05': ('B256 e B321',
+                     'Erros de rotação e redução',
+                     'A recusa de rotação por dimensões informa o limite? A redução falhada identifica o nome do '
+                     'ficheiro? Lê os testes reais.')},
  'integracao': {'F-012': ('3.4.3',
                           'Contagem de fotos ao apagar um álbum pessoal',
                           'Com uma foto publicada noutro álbum, apagar um álbum pessoal vazio ou com um envio '
@@ -324,7 +332,19 @@ FIXES = {'funcionais': {'F-037': ('3.4.3',
                     'A06': ('B226',
                             'Dois moderadores eliminam a mesma foto',
                             'Verifica duas eliminações concorrentes, rollback, dependências, crédito dos autores, '
-                            'comentários e contadores. Distingue efeitos na BD, notificações e disco.')},
+                            'comentários e contadores. Distingue efeitos na BD, notificações e disco.'),
+                    'T01': ('B301',
+                            'Registo efetivo das eliminações',
+                            'Com dois pedidos simultâneos para a mesma foto os utilizadores recebem resultados '
+                            'corretos, sem falsos sucessos ou duplicação de registos? Inclui controller/image.php.'),
+                    'T02': ('B269',
+                            'Aprovação repetida com uma vaga',
+                            'O segundo moderador recebe um erro de quota incorreto quando o primeiro já aprovou ou '
+                            'bloqueou a foto? Confere crédito e resultado.'),
+                    'T03': ('B264',
+                            'Notificação e rollback',
+                            'Uma notificação de recusa pode sobreviver ao rollback do álbum? Verifica a BD e se há '
+                            'email no phpBB padrão.')},
  'exif': {'F-024': ('3.4.3',
                     'Visibilidade inicial dos dados EXIF',
                     'Na mesma foto JPG, alterar user_viewexif alterna o estado inicial do painel EXIF no prosilver? '
@@ -381,21 +401,21 @@ FIXES = {'funcionais': {'F-037': ('3.4.3',
                      'core/album/manage.php. Confere os avisos nos seis idiomas.')}}
 STATES = ['Resolvida', 'Parcial', 'Persiste', 'Intencional', 'Refutada', 'Inconclusiva']
 EXPECTED = {'funcionais': 162,
- 'importacao': 27,
- 'testes-importacao': 28,
- 'limpeza': 19,
- 'testes-limpeza': 20,
- 'albuns': 27,
- 'concursos': 26,
- 'envio': 28,
- 'rotacao': 35,
- 'integracao': 32,
- 'imagens-gestao': 28,
+ 'importacao': 30,
+ 'testes-importacao': 31,
+ 'limpeza': 20,
+ 'testes-limpeza': 21,
+ 'albuns': 32,
+ 'concursos': 31,
+ 'envio': 31,
+ 'rotacao': 39,
+ 'integracao': 35,
+ 'imagens-gestao': 32,
  'exif': 5,
  'ci': 1,
  'phpunit': 256,
- 'publicacao': 14,
- 'idiomas': 6}
+ 'publicacao': 16,
+ 'idiomas': 7}
 
 def check(ok, error):
     if not ok:
@@ -405,7 +425,7 @@ def guard():
     data = json.loads(subprocess.check_output(['gh','api',f'repos/{REPO}/pulls/3']))
     check(data['head']['repo']['full_name']==REPO and data['user']['login']=='Blackspirits' and
           data['state']=='open' and not data['merged'] and not data.get('auto_merge') and data['base']['sha']==BASE and
-          data['head']['sha']==HEAD and (data['changed_files'],data['additions'],data['deletions'])==(113,7336,2114),
+          data['head']['sha']==HEAD and (data['changed_files'],data['additions'],data['deletions'])==(113,7848,2125),
           'The review target changed')
 
 def git(*args):
@@ -459,13 +479,13 @@ def manifest():
                 blocks.append((group,path,ranges,lines))
             elif lines:
                 blocks[-1][3].extend(lines)
-    check(counts==expected and len(counts)==113 and len(changes)==9450 and hunks==355,'Incomplete diff')
+    check(counts==expected and len(counts)==113 and len(changes)==9973 and hunks==356,'Incomplete diff')
     result=[]
     for j,(group,path,(minus,plus),lines) in enumerate(blocks,1):
         span=lambda nums: '-' if not nums else str(nums[0]) if len(nums)==1 else str(nums[0])+'–'+str(nums[-1])
         result.append(dict(id=f'B{j:03}',group=group,path=path,removed=len(minus),added=len(plus),
                            old=span(minus),new=span(plus),diff='\n'.join(lines)))
-    check(sum(b['removed'] for b in result)==2114 and sum(b['added'] for b in result)==7336,'Invalid totals')
+    check(sum(b['removed'] for b in result)==2125 and sum(b['added'] for b in result)==7848,'Invalid totals')
     return result
 
 def clean(t):
@@ -576,15 +596,15 @@ def publish(folder,blocks):
     check(len(notes)==len(blocks),'Missing review notes')
     run=f"https://github.com/{REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
     pr=f'https://github.com/{REPO}/pull/'
-    check(len(fixes)==86 and set(fixes)=={k for v in FIXES.values() for k in v},'Incomplete set of verdicts')
+    check(len(fixes)==91 and set(fixes)=={k for v in FIXES.values() for k in v},'Incomplete set of verdicts')
     lines=[f'### [Claude Code · revisão e testes]({run}) · PR #3 · \x60{HEAD[:7]}\x60',
-           f'**113 ficheiros, 7 336 linhas adicionadas e 2 114 removidas**. Os 355 trechos entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Cada grupo declarou ter avaliado todas as linhas e deu uma conclusão por bloco. Esta verificação de cobertura não garante ausência de falhas.',
+           f'**113 ficheiros, 7 848 linhas adicionadas e 2 125 removidas**. Os 356 trechos entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Cada grupo declarou ter avaliado todas as linhas e deu uma conclusão por bloco. Esta verificação de cobertura não garante ausência de falhas.',
            '### Possíveis regressões e outros pontos a confirmar']
     lines.extend(['- '+s for s in issues] or ['Sem problema adicional assinalado pelos revisores.'])
-    for prefix,title,link in [('F','44 pontos originais','2#issuecomment-8093050260'),('O','18 observações anteriores','3#issuecomment-8146133027'),('R','Riscos anteriores e cenários adicionais','3#issuecomment-8147582819'),('A','Outros pontos de 984139d','3#issuecomment-8148833412')]:
+    for prefix,title,link in [('F','44 pontos originais','2#issuecomment-8093050260'),('O','18 observações anteriores','3#issuecomment-8146133027'),('R','Riscos anteriores e cenários adicionais','3#issuecomment-8147582819'),('A','Outros pontos de 984139d','3#issuecomment-8148833412'),('T','Verificações de a5cabdf','3#issuecomment-8150153760')]:
         lines.extend(['### ['+title+']('+pr+link+')','\n'.join(fixes[k] for k in sorted(fixes) if k.startswith(prefix))])
     lines.extend(['### Ensaios iniciados por Claude Code',
-           'Os conjuntos de testes em Linux podem sobrepor-se. A lista com os resultados está nos [resumos da revisão]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52290645563).',
+           'Os conjuntos de testes em Linux podem sobrepor-se. A lista com os resultados está nos [resumos da revisão]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52295519113).',
            '| Grupo | Passaram | Falharam ou deram erro | Ignorados |\n|---|---:|---:|---:|\n'+'\n'.join(proof),
            '### Âmbito e limites','\n'.join(limits)])
     intro='\n\n'.join(lines)

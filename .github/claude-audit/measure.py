@@ -6,7 +6,7 @@ import subprocess
 import sys
 import time
 
-HEAD = 'a5cabdfb13acec44852c941ef35d2a1b9432b7ff'
+HEAD = '2a86814551b85c51445bc86866704582a898165a'
 GROUPS = {'funcionais': [],
  'importacao': ['test_import_recovery', 'test_import'],
  'testes-importacao': ['test_import', 'test_import_recovery'],
