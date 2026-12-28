@@ -38,10 +38,15 @@ jobs:
             - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
               with:
                   php-version: ${{ matrix.php }}
-                  extensions: pdo_sqlite
+                  extensions: pdo_sqlite, gd
                   coverage: none
             - name: Check locking, commit and replay on Windows
               run: php .github/claude-audit/import_checkpoint.php
+            - name: Check Cleanup read and removal permissions on NTFS
+              shell: pwsh
+              run: ./.github/claude-audit/cleanup_permissions.ps1
+            - name: Verify rotation paths and failed replacements
+              run: php .github/claude-audit/rotation_checkpoint.php
 
     gallery-regressions:
         name: Gallery integration tests (phpBB 3.3.19)
@@ -71,7 +76,7 @@ jobs:
             - name: Exercise the gallery on isolated SQLite boards
               run: |
                   python3 -m unittest discover -s .github/claude-audit -p 'test_review.py'
-                  docker run --rm --network none --read-only --cap-drop ALL \
+                  docker run --rm --network none --read-only --cap-drop ALL -e GALLERY_REQUIRE_PERMISSIONS=1 \
                       --security-opt=no-new-privileges --pids-limit 96 --memory=3g \
                       --tmpfs /tmp:rw,size=1800m,mode=1777 --entrypoint python3 \
                       gallery-regression -m unittest discover -v
@@ -170,7 +175,9 @@ jobs:
                       root="$RUNNER_TEMP/epv-$module"
                       mkdir -p "$root/phpbbgallery"
                       cp -R "phpBB/ext/phpbbgallery/$module" "$root/phpbbgallery/"
-                      if ! phpBB/vendor/bin/EPV.php run --dir="$root/" | tee "$root.log" || ! grep -q 'PASSED:' "$root.log"; then
+                      if ! phpBB/vendor/bin/EPV.php run --dir="$root/" 2>&1 | tee "$root.log" ||
+                          ! grep -Eq 'PASSED: +Fatal: 0, Error: 0, Warning: 0, Notice: [0-9]+' "$root.log" ||
+                          grep -Eq 'Validation: FAILED|(Fatal|Error|Warning): +[1-9]' "$root.log"; then
                           echo "::error::EPV failed for $module"
                           failed=1
                       fi
@@ -327,6 +334,10 @@ jobs:
     # START PostgreSQL Job
     postgres-tests:
         runs-on: ubuntu-latest
+        # Both the version probe and phpBB's setup-database.sh use libpq.
+        env:
+            PGHOST: 127.0.0.1
+            PGPASSWORD: postgres
         strategy:
             matrix:
                 include:
@@ -363,7 +374,6 @@ jobs:
                 ports:
                     - 5432:5432
                 options: >-
-                    -v /var/run/postgresql:/var/run/postgresql
                     --health-cmd pg_isready
                     --health-interval 10s
                     --health-timeout 5s

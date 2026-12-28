@@ -36,6 +36,8 @@ def denied_access(path, read=False):
     try:
         path.chmod(0 if read else 0o555)
         if os.access(path, os.R_OK if read else os.W_OK):
+            if os.environ.get('GALLERY_REQUIRE_PERMISSIONS') == '1':
+                raise PermissionError('The CI runner must enforce chmod to verify permission errors.')
             raise SkipTest('chmod did not deny access. Run this case as an unprivileged user.')
         yield
     finally:

@@ -49,9 +49,16 @@ board and creates albums, permissions and users in order. Run that group in full
 The import tests use two PHP server processes to send overlapping requests for
 one batch. A separate disposable SQLite driver exits immediately after a real
 commit so the same URL can be retried before Gallery has removed the originals.
-These tests also check that a refused commit remains retryable and that a new
-file at an old path survives recovery. The Windows job tests locking, replay
-and file moves on PHP 7.2, 7.3 and 8.3 using an empty batch and SQLite.
+The tests cover an interrupted cleanup after checkpoint deletion, a lost
+commit reply, a refused commit and a replacement file at an old path. Other
+cases exercise concurrent moderation, rollback during album deletion and
+rotation, quota changes between upload steps and EXIF cache recovery.
+
+The Linux CI job requires effective permission denials. Use an unprivileged
+account and set `GALLERY_REQUIRE_PERMISSIONS=1` to enforce this locally.
+The Windows job tests locking, replay and file moves on PHP 7.2, 7.3 and
+8.3 with an empty batch and SQLite. It also exercises Cleanup with NTFS
+access restrictions and GD rotation through a differently cased path.
 
 The Claude audit still checks the exact release under review. Its probes record
 observations even when a defect is present. For example, the import test that
