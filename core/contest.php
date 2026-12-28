@@ -200,7 +200,7 @@ class contest
 			$sql = 'UPDATE ' . $this->images_table . '
 				SET image_contest_end = ' . (int) $end_time . ',
 					image_contest_rank = ' . ($index + 1) . '
-				WHERE image_id = ' . $image_id;
+				WHERE image_id = ' . (int) $image_id;
 			$this->db->sql_query($sql);
 		}
 	}

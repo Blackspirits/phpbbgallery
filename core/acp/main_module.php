@@ -394,7 +394,7 @@ class main_module
 							{
 								$sql = 'UPDATE ' . $images_table . '
 									SET ' . $db->sql_build_array('UPDATE', $changes) . '
-									WHERE image_id = ' . $last_id;
+									WHERE image_id = ' . (int) $last_id;
 								$db->sql_query($sql);
 							}
 						}

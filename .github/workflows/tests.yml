@@ -137,25 +137,23 @@ jobs:
               run: rm phpBB/ext/$EXTNAME/travis/*; .github/ext-check-executable-files.sh ./ $EXTNAME
               working-directory: ./phpBB3
 
-            - name: Run EPV on Core
+            - name: Validate all four extension packages with EPV
               if: ${{ env.EPV != 0 }}
-              run: phpBB/vendor/bin/EPV.php run --dir="phpBB/ext/phpbbgallery/core/"
               working-directory: ./phpBB3
-
-            - name: Run EPV on ACP EXIF
-              if: ${{ env.EPV != 0 }}
-              run: phpBB/vendor/bin/EPV.php run --dir="phpBB/ext/phpbbgallery/exif/"
-              working-directory: ./phpBB3
-
-            - name: Run EPV on ACP Cleanup
-              if: ${{ env.EPV != 0 }}
-              run: phpBB/vendor/bin/EPV.php run --dir="phpBB/ext/phpbbgallery/acpcleanup/"
-              working-directory: ./phpBB3
-
-            - name: Run EPV on ACP Import
-              if: ${{ env.EPV != 0 }}
-              run: phpBB/vendor/bin/EPV.php run --dir="phpBB/ext/phpbbgallery/acpimport/"
-              working-directory: ./phpBB3
+              shell: bash
+              run: |
+                  # EPV expects a root containing vendor/package. Its exit code only covers fatal errors.
+                  failed=0
+                  for module in core exif acpcleanup acpimport; do
+                      root="$RUNNER_TEMP/epv-$module"
+                      mkdir -p "$root/phpbbgallery"
+                      cp -R "phpBB/ext/phpbbgallery/$module" "$root/phpbbgallery/"
+                      if ! phpBB/vendor/bin/EPV.php run --dir="$root/" | tee "$root.log" || ! grep -q 'PASSED:' "$root.log"; then
+                          echo "::error::EPV failed for $module"
+                          failed=1
+                      fi
+                  done
+                  exit "$failed"
     # END Basic Checks Job
 
     # START MySQL and MariaDB Job

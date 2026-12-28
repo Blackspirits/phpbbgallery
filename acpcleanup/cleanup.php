@@ -136,7 +136,7 @@ class cleanup
 			{
 				continue;
 			}
-			$name = htmlspecialchars($file, ENT_COMPAT, 'UTF-8');
+			$name = utf8_htmlspecialchars($file);
 			if ($name !== '' && $name === trim(utf8_normalize_nfc($name)))
 			{
 				$files[$name] = $file;

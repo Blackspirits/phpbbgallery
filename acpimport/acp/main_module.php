@@ -162,7 +162,7 @@ class main_module
 			$file = $entry->getFilename();
 			$name = mb_check_encoding($file, 'UTF-8') ? $file : mb_convert_encoding($file, 'UTF-8', 'Windows-1252');
 			$name = utf8_normalize_nfc($name);
-			$display = htmlspecialchars($name, ENT_COMPAT, 'UTF-8');
+			$display = utf8_htmlspecialchars($name);
 			$key = ($file === trim($name)) ? $display : bin2hex($file);
 			$files[$key] = array('name' => $display, 'path' => $entry->getPathname(), 'extension' => $extension);
 		}
