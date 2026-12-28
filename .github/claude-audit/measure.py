@@ -6,7 +6,7 @@ import subprocess
 import sys
 import time
 
-HEAD = 'ebb33d5850d71fa7d5e9827bc1fa9d589897c325'
+HEAD = 'b5370f82f07a97d484561a0944dde7315c8e6c03'
 GROUPS = {'funcionais': [],
  'importacao': ['test_import_recovery', 'test_import'],
  'testes-importacao': ['test_import', 'test_import_recovery'],
@@ -37,7 +37,7 @@ def measure(part):
     import xml.etree.ElementTree as ET
     from lab import HERE, SOURCE, php
     tests = {}
-    data = {'php': php(HERE, '-r', 'echo PHP_VERSION;').stdout, 'tests': tests}
+    data = {'php': php(HERE, '-r', 'echo PHP_VERSION;').stdout, 'tests': tests, 'executed': 0}
     if GROUPS[part]:
         suite = unittest.defaultTestLoader.loadTestsFromNames(GROUPS[part])
 

@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 BASE = 'd123ada0d5895763506c8fd102e8d5d9d192234c'
-HEAD = 'ebb33d5850d71fa7d5e9827bc1fa9d589897c325'
+HEAD = 'b5370f82f07a97d484561a0944dde7315c8e6c03'
 REPO = 'Blackspirits/phpbbgallery'
 GROUPS = {'funcionais': [115, 116, 117],
  'importacao': [37, 38, 39, 40, 41, 42, 43, 44, 45, 46],
@@ -410,8 +410,13 @@ FIXES = {'funcionais': {'F-037': ('3.4.3',
                         'Verifica que o widget mostra todas as entradas do ZIP misto e todos os links, incluindo '
                         'pedidos concluídos em ordem inversa. Confere o plugin em '
                         'core/styles/all/template/js/jquery.fileupload-ui.js:163, jquery.ui.widget.js, o template, os '
-                        'testes de publicação e quick_upload_client.cjs. O teste de navegador é externo à '
-                        'ferramenta.')},
+                        'testes de publicação e quick_upload_client.cjs. O teste de navegador é externo à ferramenta.'),
+                'T09': ('B082 de ebb33d5',
+                        'Ficheiro perdido entre pedidos',
+                        'Verifica se a imagem desaparecida ou vazia entre o envio e a confirmação pode ainda ser '
+                        'publicada ou creditada. Inspeciona core/image/image.php::publish_upload sob o bloqueio, '
+                        'core/upload.php, o formulário, as notificações, a reposição do ficheiro e o lote misto. Corre '
+                        'os dois casos novos de test_publication.py.')},
  'idiomas': {'A03': ('B177',
                      'Cache de álbuns e avisos',
                      'Uma leitura concorrente pode repor a árvore antiga depois do commit? Lê core/cache.php e '
@@ -424,14 +429,14 @@ EXPECTED = {'funcionais': 162,
  'testes-limpeza': 21,
  'albuns': 34,
  'concursos': 32,
- 'envio': 31,
- 'rotacao': 39,
- 'integracao': 37,
+ 'envio': 33,
+ 'rotacao': 41,
+ 'integracao': 39,
  'imagens-gestao': 35,
  'exif': 9,
  'ci': 4,
  'phpunit': 256,
- 'publicacao': 18,
+ 'publicacao': 20,
  'idiomas': 7}
 
 def check(ok, error):
@@ -442,7 +447,7 @@ def guard():
     data = json.loads(subprocess.check_output(['gh','api',f'repos/{REPO}/pulls/3']))
     check(data['head']['repo']['full_name']==REPO and data['user']['login']=='Blackspirits' and
           data['state']=='open' and not data['merged'] and not data.get('auto_merge') and data['base']['sha']==BASE and
-          data['head']['sha']==HEAD and (data['changed_files'],data['additions'],data['deletions'])==(117,8134,2202),
+          data['head']['sha']==HEAD and (data['changed_files'],data['additions'],data['deletions'])==(117,8189,2202),
           'The review target changed')
 
 def git(*args):
@@ -496,13 +501,13 @@ def manifest():
                 blocks.append((group,path,ranges,lines))
             elif lines:
                 blocks[-1][3].extend(lines)
-    check(counts==expected and len(counts)==117 and len(changes)==10336 and hunks==376,'Incomplete diff')
+    check(counts==expected and len(counts)==117 and len(changes)==10391 and hunks==376,'Incomplete diff')
     result=[]
     for j,(group,path,(minus,plus),lines) in enumerate(blocks,1):
         span=lambda nums: '-' if not nums else str(nums[0]) if len(nums)==1 else str(nums[0])+'–'+str(nums[-1])
         result.append(dict(id=f'B{j:03}',group=group,path=path,removed=len(minus),added=len(plus),
                            old=span(minus),new=span(plus),diff='\n'.join(lines)))
-    check(sum(b['removed'] for b in result)==2202 and sum(b['added'] for b in result)==8134,'Invalid totals')
+    check(sum(b['removed'] for b in result)==2202 and sum(b['added'] for b in result)==8189,'Invalid totals')
     return result
 
 def clean(t):
@@ -613,15 +618,15 @@ def publish(folder,blocks):
     check(len(notes)==len(blocks),'Missing review notes')
     run=f"https://github.com/{REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
     pr=f'https://github.com/{REPO}/pull/'
-    check(len(fixes)==94 and set(fixes)=={k for v in FIXES.values() for k in v},'Incomplete set of verdicts')
+    check(len(fixes)==95 and set(fixes)=={k for v in FIXES.values() for k in v},'Incomplete set of verdicts')
     lines=[f'### [Claude Code · revisão e testes]({run}) · PR #3 · \x60{HEAD[:7]}\x60',
-           f'**117 ficheiros, 8 134 linhas adicionadas e 2 202 removidas**. Os 376 trechos entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Cada grupo declarou ter avaliado todas as linhas e deu uma conclusão por bloco. Esta verificação de cobertura não garante ausência de falhas.',
+           f'**117 ficheiros, 8 189 linhas adicionadas e 2 202 removidas**. Os 376 trechos entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Cada grupo declarou ter avaliado todas as linhas e deu uma conclusão por bloco. Esta verificação de cobertura não garante ausência de falhas.',
            '### Possíveis regressões e outros pontos a confirmar']
     lines.extend(['- '+s for s in issues] or ['Sem problema adicional assinalado pelos revisores.'])
-    for prefix,title,link in [('F','44 pontos originais','2#issuecomment-8093050260'),('O','18 observações anteriores','3#issuecomment-8146133027'),('R','Riscos anteriores e cenários adicionais','3#issuecomment-8147582819'),('A','Outros pontos de 984139d','3#issuecomment-8148833412'),('T','Verificações adicionais e alterações mais recentes','3#issuecomment-8151984652')]:
+    for prefix,title,link in [('F','44 pontos originais','2#issuecomment-8093050260'),('O','18 observações anteriores','3#issuecomment-8146133027'),('R','Riscos anteriores e cenários adicionais','3#issuecomment-8147582819'),('A','Outros pontos de 984139d','3#issuecomment-8148833412'),('T','Verificações adicionais e alterações mais recentes','3#issuecomment-8152603937')]:
         lines.extend(['### ['+title+']('+pr+link+')','\n'.join(fixes[k] for k in sorted(fixes) if k.startswith(prefix))])
     lines.extend(['### Ensaios iniciados por Claude Code',
-           'Os conjuntos de testes em Linux podem sobrepor-se. A lista com os resultados está nos [resumos da revisão]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52306584056).',
+           'Os conjuntos de testes em Linux podem sobrepor-se. A lista com os resultados está nos [resumos da revisão]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52310167078).',
            '| Grupo | Passaram | Falharam ou deram erro | Ignorados |\n|---|---:|---:|---:|\n'+'\n'.join(proof),
            '### Âmbito e limites','\n'.join(limits)])
     intro='\n\n'.join(lines)
