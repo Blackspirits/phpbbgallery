@@ -79,7 +79,7 @@ class main_module
 			$album_id = $request->variable('album_id', 0);
 			if ($request->is_set_post('users_pega'))
 			{
-				$image_user = $phpbb_container->get('phpbbgallery.core.user');
+				$image_user = clone $phpbb_container->get('phpbbgallery.core.user');
 				$image_user->set_user_id($user_row['user_id']);
 				$album_id = $image_user->get_data('personal_album_id');
 				if (!$album_id)
@@ -317,7 +317,7 @@ class main_module
 			}
 			if ($prepared)
 			{
-				$image_user = $phpbb_container->get('phpbbgallery.core.user');
+				$image_user = clone $phpbb_container->get('phpbbgallery.core.user');
 				$image_user->set_user_id($batch['user_id']);
 				if (!$image_user->update_images(count($prepared)) || !$db->get_transaction())
 				{

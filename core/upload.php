@@ -597,10 +597,10 @@ class upload
 
 		if ($rewritten)
 		{
-			if ($this->tools->replace_image($this->gallery_config->get('jpg_quality'), $this->gallery_config->get('max_filesize')) === false)
+			if ($this->tools->replace_image($this->gallery_config->get('jpg_quality'), $this->gallery_config->get('max_filesize'), $write_error) === false)
 			{
 				$this->file->remove();
-				$this->new_error($this->language->lang('UPLOAD_ERROR', $this->file->get('uploadname'), $this->language->lang('BAD_UPLOAD_FILE_SIZE')));
+				$this->new_error($this->language->lang('UPLOAD_ERROR', $this->file->get('uploadname'), $this->language->lang($write_error)));
 				return false;
 			}
 		}
@@ -631,10 +631,10 @@ class upload
 				$this->new_error($this->language->lang($this->tools->image ? 'UPLOAD_IMAGE_SIZE_TOO_BIG' : 'INVALID_IMAGE'));
 				return false;
 			}
-			$size = $this->tools->replace_image($this->gallery_config->get('jpg_quality'), $this->gallery_config->get('max_filesize'));
+			$size = $this->tools->replace_image($this->gallery_config->get('jpg_quality'), $this->gallery_config->get('max_filesize'), $write_error);
 			if ($size === false)
 			{
-				$this->new_error($this->language->lang('BAD_UPLOAD_FILE_SIZE'));
+				$this->new_error($this->language->lang($write_error));
 				return false;
 			}
 			$this->image_data[$image_id]['filesize_upload'] = $size;

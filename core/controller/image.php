@@ -991,10 +991,10 @@ class image
 				}
 				else
 				{
-					$size = $image_tools->replace_image($this->gallery_config->get('jpg_quality'), $this->gallery_config->get('max_filesize'));
+					$size = $image_tools->replace_image($this->gallery_config->get('jpg_quality'), $this->gallery_config->get('max_filesize'), $write_error);
 					if ($size === false)
 					{
-						$errors[] = $this->language->lang('BAD_UPLOAD_FILE_SIZE');
+						$errors[] = $this->language->lang($write_error);
 					}
 					else
 					{

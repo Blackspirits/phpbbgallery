@@ -130,6 +130,11 @@ class user
 	 */
 	public function set_user_id($user_id, $load = true)
 	{
+		// A member without a gallery record must never inherit the previous album or settings.
+		if ($this->user_id !== (int) $user_id)
+		{
+			$this->destroy();
+		}
 		$this->user_id = (int) $user_id;
 		if ($load)
 		{

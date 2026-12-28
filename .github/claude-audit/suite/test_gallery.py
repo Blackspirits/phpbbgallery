@@ -62,6 +62,35 @@ class GalleryTests(unittest.TestCase):
         self.assertEqual(f.value('SELECT filesize_upload FROM g_gallery_images WHERE image_id=?', key),
                          original.stat().st_size)
 
+    def test_failed_write_preserves_the_original_and_title(self):
+        f, album = self.forum()
+        f.config('allow_rotate', 1)
+        key, path = f.photo(album, 'Original')
+        original = path.read_bytes()
+        files = set(f.source.iterdir())
+        f.login()
+        mode = f.source.stat().st_mode
+        form = f.visit(f'app.php/gallery/image/{key}/edit').get_element_by_id('postform')
+        try:
+            f.source.chmod(0o555)
+            doc = f.submit(form, **{'rotate[0]': '180', 'image_name[0]': 'Changed', 'submit': 'Submit'})
+            self.assertEqual(f.status, 200)
+        finally:
+            f.source.chmod(mode)
+        self.assertEqual(f.value('SELECT image_name FROM g_gallery_images WHERE image_id=?', key), 'Original')
+        self.assertEqual(original, path.read_bytes())
+        self.assertEqual(files, set(f.source.iterdir()))
+        self.assertIn('write access', doc.text_content())
+
+    def test_resize_narrow_photo(self):
+        f, album = self.forum()
+        f.login()
+        _, files = f.upload(album, 'narrow.jpg', jpeg((1, 3200)), quick=True)
+        self.assertEqual(len(files), 1)
+        name = f.value('SELECT image_filename FROM g_gallery_images')
+        with Image.open(f.source / name) as saved:
+            self.assertEqual(saved.size, (1, 1024))
+
     def test_quick_upload_preference_and_resized_bytes(self):
         f, album = self.forum()
         f.config('allow_comments', 1)

@@ -270,10 +270,12 @@ class file
 	/**
 	 * Encode beside the original. Never truncate a photo on an unsuccessful edit.
 	 *
+	 * @param string $error Language key describing a failed write
 	 * @return int|false Number of bytes saved on success
 	 */
-	public function replace_image($quality, $max_bytes)
+	public function replace_image($quality, $max_bytes, &$error)
 	{
+		$error = 'NO_WRITE_ACCESS';
 		$source = $this->image_source;
 		$tmp = @tempnam(dirname($source), 'gallery-');
 		if ($tmp === false)
@@ -289,8 +291,15 @@ class file
 			}
 			clearstatcache(true, $tmp);
 			$size = @filesize($tmp);
-			if (!$size || ($max_bytes && $size > $max_bytes) || !@getimagesize($tmp))
+			$info = @getimagesize($tmp);
+			if (!$size || !$info || $info[0] != $this->image_size['width'] || $info[1] != $this->image_size['height'])
 			{
+				$error = 'INVALID_IMAGE';
+				return false;
+			}
+			if ($max_bytes && $size > $max_bytes)
+			{
+				$error = 'BAD_UPLOAD_FILE_SIZE';
 				return false;
 			}
 			$mode = @fileperms($source);
@@ -304,6 +313,7 @@ class file
 			}
 			$tmp = false;
 			clearstatcache(true, $source);
+			$error = '';
 			return $size;
 		}
 		finally
@@ -409,7 +419,14 @@ class file
 			$this->thumb_width	= $max_width;
 		}
 
+		// Very tall or wide photos can round the shorter side down to zero.
+		$this->thumb_width = max(1, (int) $this->thumb_width);
+		$this->thumb_height = max(1, (int) $this->thumb_height);
 		$image_copy = (($this->gd_version == self::GDLIB1) ? @imagecreate($this->thumb_width, $this->thumb_height + $additional_height) : @imagecreatetruecolor($this->thumb_width, $this->thumb_height + $additional_height));
+		if (!$image_copy)
+		{
+			return;
+		}
 		if ($this->image_type != 'jpeg')
 		{
 			imagealphablending($image_copy, false);
@@ -419,7 +436,11 @@ class file
 		}
 
 		$resize_function = ($this->gd_version == self::GDLIB1) ? 'imagecopyresized' : 'imagecopyresampled';
-		$resize_function($image_copy, $this->image, 0, 0, 0, 0, $this->thumb_width, $this->thumb_height, $this->image_size['width'], $this->image_size['height']);
+		if (!$resize_function($image_copy, $this->image, 0, 0, 0, 0, $this->thumb_width, $this->thumb_height, $this->image_size['width'], $this->image_size['height']))
+		{
+			imagedestroy($image_copy);
+			return;
+		}
 
 		imagealphablending($image_copy, true);
 		imagesavealpha($image_copy, true);
