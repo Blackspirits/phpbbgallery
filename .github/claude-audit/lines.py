@@ -8,13 +8,13 @@ import subprocess
 import sys
 
 BASE = 'd123ada0d5895763506c8fd102e8d5d9d192234c'
-HEAD = '16d66bef480963262bd6f5a95c8d41fefd84953d'
+HEAD = '34a07868e4116a971c8057e89653809f9f689309'
 REPO = 'Blackspirits/phpbbgallery'
 GROUPS = {
     'importacao': range(26,35), 'testes-importacao': [3,9,10],
     'integracao': [6,7,8,11], 'limpeza': range(15,26),
     'albuns': range(35,42), 'imagens-entrada': range(42,45), 'imagens-gestao': range(45,52),
-    'exif-ci': [1,2,4,5,12,13,14,*range(52,64)],
+    'exif': range(52,64), 'ci': [1,2,4,5,12,13,14],
     'phpunit': range(64,71), 'funcionais': [71],
 }
 FIXES = {
@@ -31,7 +31,7 @@ def guard():
     data = json.loads(subprocess.check_output(['gh','api',f'repos/{REPO}/pulls/3']))
     check(data['head']['repo']['full_name']==REPO and data['user']['login']=='Blackspirits' and
           data['state']=='open' and not data['merged'] and data['base']['sha']==BASE and
-          data['head']['sha']==HEAD and (data['changed_files'],data['additions'],data['deletions'])==(71,3342,1554),
+          data['head']['sha']==HEAD and (data['changed_files'],data['additions'],data['deletions'])==(71,3399,1554),
           'The review target changed')
 
 def git(*args):
@@ -85,13 +85,13 @@ def manifest():
                 blocks.append((group,path,ranges,lines))
             elif lines:
                 blocks[-1][3].extend(lines)
-    check(counts==expected and len(counts)==71 and len(changes)==4896 and hunks==276,'Incomplete diff')
+    check(counts==expected and len(counts)==71 and len(changes)==4953 and hunks==276,'Incomplete diff')
     result=[]
     for j,(group,path,(minus,plus),lines) in enumerate(blocks,1):
         span=lambda nums: '-' if not nums else str(nums[0]) if len(nums)==1 else str(nums[0])+'–'+str(nums[-1])
         result.append(dict(id=f'B{j:03}',group=group,path=path,removed=len(minus),added=len(plus),
                            old=span(minus),new=span(plus),diff='\n'.join(lines)))
-    check(sum(b['removed'] for b in result)==1554 and sum(b['added'] for b in result)==3342,'Invalid totals')
+    check(sum(b['removed'] for b in result)==1554 and sum(b['added'] for b in result)==3399,'Invalid totals')
     return result
 
 def clean(t):
@@ -164,8 +164,8 @@ def publish(folder,blocks):
     check(len(notes)==len(blocks),'Missing review notes')
     run=f"https://github.com/{REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
     lines=[f'### [Claude Code · revisão linha a linha]({run}) · PR #3 · \x60{HEAD[:7]}\x60',
-           f'Foram entregues a Claude Code **71 ficheiros, 3 342 linhas adicionadas e 1 554 removidas**. Os 276 trechos do diff entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Todos têm uma conclusão e os dez grupos declararam cobertura integral. A validação verifica a correspondência das linhas e das respostas. Não garante a ausência de erros.',
-           'Esta revisão é por inspeção. [Testes automáticos no mesmo commit](https://github.com/Blackspirits/phpbbgallery/actions/runs/52264151914).',
+           f'Foram entregues a Claude Code **71 ficheiros, 3 399 linhas adicionadas e 1 554 removidas**. Os 276 trechos do diff entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Todos têm uma conclusão e os onze grupos declararam cobertura integral. A validação verifica a correspondência das linhas e das respostas. Não garante a ausência de erros.',
+           'Esta revisão é por inspeção. [Testes automáticos no mesmo commit](https://github.com/Blackspirits/phpbbgallery/actions/runs/52266265802).',
            '### Veredictos sobre as três correções e os dois cenários','\n'.join(fixes),'### Observações a confirmar']
     lines.extend(['- '+s for s in issues] or ['Sem problema adicional assinalado pelos revisores.'])
     lines.extend(['### Âmbito e limites','\n'.join(limits)])

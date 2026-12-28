@@ -1,6 +1,6 @@
 name: Claude Code audit
 
-run-name: "Claude Code · PR #3 · 16d66be · Revisão linha a linha"
+run-name: "Claude Code · PR #3 · 34a0786 · Revisão linha a linha"
 on:
   workflow_dispatch:
     inputs:
@@ -19,7 +19,7 @@ jobs:
   review:
     if: >-
       github.repository == 'Blackspirits/phpbbgallery' &&
-      github.ref == 'refs/heads/review/claude-pr3-16d66be' &&
+      github.ref == 'refs/heads/review/claude-pr3-34a0786' &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       github.event_name == 'workflow_dispatch' && inputs.pr == 3
@@ -33,14 +33,14 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        part: [importacao, testes-importacao, integracao, limpeza, albuns, imagens-entrada, imagens-gestao, exif-ci, phpunit, funcionais]
+        part: [importacao, testes-importacao, integracao, limpeza, albuns, imagens-entrada, imagens-gestao, exif, ci, phpunit, funcionais]
     env:
       PART: ${{ matrix.part }}
     steps:
       - name: Check out only the fixed PR head for inspection
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: 16d66bef480963262bd6f5a95c8d41fefd84953d
+          ref: 34a07868e4116a971c8057e89653809f9f689309
           fetch-depth: 0
           persist-credentials: false
 
@@ -52,7 +52,7 @@ jobs:
           sparse-checkout: .github/claude-audit
           persist-credentials: false
 
-      - name: Verify the two commits and the matching text of all 4896 changed lines
+      - name: Verify the two commits and the matching text of all 4953 changed lines
         id: diff
         env:
           GH_TOKEN: ${{ github.token }}
@@ -96,14 +96,14 @@ jobs:
           github_token: ${{ github.token }}
           claude_code_oauth_token: ${{ steps.credential.outputs.normalized || secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           prompt: |
-            Pedido de Blackspirits no comentário 8145465977 do PR #3. Faz uma revisão independente,
+            Pedido de Blackspirits no comentário 8145768743 do PR #3. Faz uma revisão independente,
             manual, LINHA A LINHA de TODO o segmento ${{ matrix.part }} desta alteração.
-            Dez segmentos disjuntos cobrem todos os 71 ficheiros. És responsável pelas ${{ steps.diff.outputs.count }}
+            Onze segmentos disjuntos cobrem todos os 71 ficheiros. És responsável pelas ${{ steps.diff.outputs.count }}
             entradas Bnnn anexas. Lê e avalia cada linha adicionada (+) e removida (-), mesmo se for comentário,
             tradução, espaço, documentação, teste ou código repetido. Não amostres. Não te limites aos 44 casos antigos.
             As alterações estão no final e repetidas em segmento.diff na pasta de trabalho. Os números indicam
             intervalos das linhas alteradas na origem e destino. Blocos consecutivos podem dividir uma função.
-            A raiz contém o código proposto 16d66be e base-pr3/ a base d123ada. Consulta os ficheiros completos
+            A raiz contém o código proposto 34a0786 e base-pr3/ a base d123ada. Consulta os ficheiros completos
             e chamadores necessários com Read, Glob e Grep. Confere a semântica antes e depois, o contrato e as
             consequências nas chamadas, compatibilidade, dados antigos, falhas parciais e testes que percam cobertura.
             Analisa em particular a recuperação e os testes novos. O grupo importacao deve preencher os
@@ -113,6 +113,13 @@ jobs:
             O grupo testes-importacao deve preencher o campo simultaneos sobre dois pedidos HTTP em
             processos diferentes e a cobertura do COMMIT. O grupo integracao deve preencher nomes_especiais
             sobre os ensaios de CR, LF, BOM e byte 0x81 no percurso limpeza, confirmação, importação.
+            Para estes cinco pontos lê os ficheiros completos relevantes em .github/claude-audit/suite/
+            (test_import_recovery.py, test_import.py, test_cleanup.py), acpimport/acp/main_module.php,
+            acpcleanup/cleanup.php, core/file/file.php. Avalia a perda de resposta do COMMIT (a transação
+            completa mas devolve false) e a numeração depois da retoma. Contexto externo verificado em
+            phpBB 3.3.19, language/en/common.php:262 contém FILE_NOT_FOUND com o texto "The requested
+            file could not be found: %s". O teste HTTP que exige o nome legível passou. Os testes de nomes
+            especiais passaram em PHP 8.3 SQLite Linux. Não atribuas estes ensaios a ti.
             Nestes campos adicionais indica Resolvido, Parcial, Persiste ou Inconclusivo e justifica.
             Lê os testes e o respetivo código no contexto destes campos. Outros grupos devem rever apenas
             o segmento que lhes pertence e consultar o contexto necessário, sem preencher campos alheios.
@@ -216,7 +223,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Collect the ten reports from this run only
+      - name: Collect the eleven reports from this run only
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: lines-*
