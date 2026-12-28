@@ -521,7 +521,12 @@ class upload
 			array_merge($sql_ary, $additional_sql_data), $write_error, $changed, true, $publish);
 		if ($size === false)
 		{
-			$this->new_error($this->language->lang($write_error, '', ''));
+			$message = $this->language->lang($write_error, '', '');
+			if ($write_error === 'INVALID_IMAGE')
+			{
+				$message = $this->language->lang('UPLOAD_ERROR', $image_data['image_name'], $message);
+			}
+			$this->new_error($message);
 			return false;
 		}
 		if ($changed)

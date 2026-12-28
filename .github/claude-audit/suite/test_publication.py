@@ -142,6 +142,45 @@ class PublicationTest(unittest.TestCase):
         self.assertEqual(set(f.source.iterdir()), before)
         self.check_totals(0)
 
+    def test_missing_source_between_steps_cannot_be_published(self):
+        f = self.f
+        edit = self.edit('missing')
+        key, name = f.sql('SELECT image_id,image_filename FROM g_gallery_images').fetchone()
+        path = f.source / name
+        original = path.read_bytes()
+        path.unlink()
+        for state in ('missing', 'empty'):
+            with self.subTest(state=state):
+                if state == 'empty':
+                    path.touch()
+                page = f.submit(edit, **{'image_name[0]': 'Retry me', 'submit': 'Submit'})
+                self.assertEqual(f.status, 200)
+                self.assertNotIn('uploaded successfully', page.text_content())
+                self.assertIn('Invalid Image', page.text_content())
+                self.assertEqual(f.value('SELECT image_status FROM g_gallery_images WHERE image_id=?', key), 3)
+                self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_watch WHERE image_id=?', key), 0)
+                self.check_totals(0)
+                edit = page.get_element_by_id('postform')
+                self.assertEqual(edit.fields.get('image_name[0]'), 'Retry me')
+        path.write_bytes(original)
+        f.submit(edit, submit='Submit')
+        self.assertEqual(f.sql('SELECT image_status,image_name FROM g_gallery_images').fetchone(), (1, 'Retry me'))
+        self.check_totals(1)
+
+    def test_missing_source_in_mixed_batch_only_publishes_surviving_photo(self):
+        f = self.f
+        edit = self.edit('lost', 'ready')
+        lost = f.source / f.value("SELECT image_filename FROM g_gallery_images WHERE image_name='lost'")
+        lost.unlink()
+        page = f.submit(edit, submit='Submit')
+        self.assertEqual(f.status, 200)
+        self.assertIn('Invalid Image', page.text_content())
+        retry = page.get_element_by_id('postform')
+        self.assertEqual(retry.fields.get('image_name[0]'), 'lost')
+        self.assertNotIn('image_name[1]', retry.fields)
+        self.assertEqual(dict(f.sql('SELECT image_name,image_status FROM g_gallery_images')), {'lost': 3, 'ready': 1})
+        self.check_totals(1)
+
     def test_quick_zip_publishes_only_valid_entries_that_fit(self):
         f = self.f
         f.config('allow_zip', 1)

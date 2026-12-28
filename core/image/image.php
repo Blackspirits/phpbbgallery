@@ -651,6 +651,17 @@ class image
 			$error = 'QUOTA_REACHED';
 			return false;
 		}
+
+		// A staged file can disappear while the author edits the details or
+		// while this request waits for the album lock. Keep the draft for retry.
+		$source = $this->url->path('upload') . $filename;
+		clearstatcache(true, $source);
+		if (!is_file($source) || !is_readable($source) || !@filesize($source))
+		{
+			$error = 'INVALID_IMAGE';
+			return false;
+		}
+
 		$sql = 'UPDATE ' . $this->table_images . '
 			SET ' . $this->db->sql_build_array('UPDATE', $changes) . '
 			WHERE image_id = ' . (int) $image_id . '
