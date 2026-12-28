@@ -6,31 +6,28 @@ import subprocess
 import sys
 import time
 
-HEAD = 'b38f360ab1812f9073627200f4eb7feab2f74998'
+HEAD = '984139dfb25e821918475307cc91f7ff06a310a5'
 GROUPS = {
+    'funcionais': [],
     'importacao': ['test_import_recovery'],
-    'testes-importacao': [
-        'test_import',
-        'test_import_recovery.RecoveryTest.test_lost_commit_reply_preserves_the_saved_photos_and_next_batch',
-    ],
-    'integracao': [
-        'test_gallery',
-        'test_cleanup.CleanupTest.test_unreadable_source_stays_in_place',
-        'test_cleanup.CleanupTest.test_failed_source_removal_undoes_only_our_copy_and_allows_retry',
-    ],
+    'testes-importacao': ['test_import', 'test_import_recovery'],
     'limpeza': ['test_cleanup'],
-    'albuns': ['test_albums'],
-    'imagens-entrada': ['test_gallery'],
-    'imagens-gestao': [
-        'test_albums.AlbumTests.test_stats_repair_resumes_at_last_id_and_stops_at_initial_high_water_mark',
-        'test_albums.AlbumTests.test_upgrade_recounts_old_locked_photos_before_removing_one',
-        'test_albums.AlbumTests.test_personal_gallery_count_follows_list_permission',
+    'testes-limpeza': [
+        'test_cleanup',
+        'test_gallery.GalleryTests.test_failed_write_preserves_the_original_and_title',
     ],
+    'albuns': ['test_album_transaction', 'test_albums'],
+    'concursos': ['test_albums'],
+    'envio': ['test_gallery'],
+    'rotacao': ['test_gallery'],
+    'integracao': ['test_gallery'],
+    'imagens-gestao': ['test_albums'],
     'exif': [
+        'test_exif',
         'test_gallery.GalleryTests.test_exif_visibility_and_jpeg_extension',
         'test_gallery.GalleryTests.test_exif_cache_survives_resize_and_reads_legacy_metadata',
     ],
-    'ci': [], 'phpunit': [], 'funcionais': [],
+    'ci': [], 'phpunit': [],
 }
 
 
@@ -63,13 +60,19 @@ def measure(part):
         result = php(SOURCE, fixture, check=False)
         tests[fixture] = 'pass' if result.returncode == 0 and 'checkpoint committed once, replay refused' in result.stdout else 'fail'
         data['executed'] = data.get('executed', 0) + 1
+    if part == 'rotacao':
+        fixture = '.github/claude-audit/rotation_checkpoint.php'
+        result = php(SOURCE, fixture, check=False)
+        success = 'Rotation through directory alias and rejected replacement passed.'
+        tests[fixture] = 'pass' if result.returncode == 0 and success in result.stdout else 'fail'
+        data['executed'] += 1
     if part in ('phpunit', 'funcionais'):
         from run import phpunit_board
         with tempfile.TemporaryDirectory() as work, phpunit_board(Path(work)) as (repo, args):
-            selection = ['--exclude-group', 'functional,functional1'] if part == 'phpunit' else [
-                '--filter', 'phpbbgallery_alpha_test::test_(basic_gallery_access|admin_create_album|acl_set_permissions_personal)$']
+            flag = '--exclude-group' if part == 'phpunit' else '--group'
+            selection = [flag, 'functional,functional1']
             result = php(repo, *args, *selection, '--fail-on-risky', '--fail-on-skipped',
-                         '--log-junit', 'measure.xml', check=False, timeout=520)
+                         '--log-junit', 'measure.xml', check=False, timeout=850)
             cases = ET.parse(repo / 'measure.xml').findall('.//testcase')
             data.update(phpunit_exit=result.returncode, executed=len(cases),
                         assertions=sum(int(c.get('assertions', '0')) for c in cases))
@@ -88,9 +91,9 @@ def execute():
     if part not in GROUPS or not re.fullmatch(r'sha256:[a-f0-9]{64}', image):
         raise ValueError('Invalid review assignment')
     started = time.monotonic()
-    run = subprocess.run([*server.RUNTIME, '-i', '--entrypoint', 'python3', image, '-', part],
+    run = subprocess.run([*server.RUNTIME, '-e', 'GALLERY_REQUIRE_PERMISSIONS=1', '-i', '--entrypoint', 'python3', image, '-', part],
                          input=Path(__file__).read_bytes(), env=server.ENV, check=True,
-                         capture_output=True, timeout=600)
+                         capture_output=True, timeout=920)
     raw = json.loads(run.stdout)
     tests = raw['tests']
     if (not tests or not re.fullmatch(r'8\.3\.\d+', raw['php']) or not raw['executed'] or

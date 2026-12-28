@@ -8,39 +8,355 @@ import subprocess
 import sys
 
 BASE = 'd123ada0d5895763506c8fd102e8d5d9d192234c'
-HEAD = 'b38f360ab1812f9073627200f4eb7feab2f74998'
+HEAD = '984139dfb25e821918475307cc91f7ff06a310a5'
 REPO = 'Blackspirits/phpbbgallery'
-GROUPS = {
-    'importacao': range(28,38), 'testes-importacao': [3,4,11,12],
-    'integracao': [5,9,10,14], 'limpeza': range(17,28),
-    'albuns': [8,*range(38,43),44,45], 'imagens-entrada': [46,47,48,*range(50,58),63],
-    'imagens-gestao': [43,49,58,59,60,61,62,64],
-    'exif': range(65,77), 'ci': [1,2,6,7,13,15,16],
-    'phpunit': range(77,83), 'funcionais': [83,84],
-}
-# References are to the previous review's B numbers, not to this diff.
-OBS = [
- ('importacao','B112','Fila da versão 3.4.3', 'A retoma reconhece a fila PHP antiga e o registo de erros, sem executar PHP, duplicar fotos ou errar a numeração e os totais? Confere nomes ambíguos.'),
- ('importacao','B112','Resposta do COMMIT perdida', 'Uma gravação concluída com retorno false já não exibe uma falsa mensagem de insucesso? Verifica a mensagem, a retoma e as contagens.'),
- ('importacao','B114/B115','Interrupção e concorrência', 'Morte do processo antes de gravar, timeout, nova interrupção na limpeza e dois escritores sem exclusão efetiva. Restam cópias ou progresso órfão? Os ficheiros e contadores estão corretos?'),
- ('testes-importacao','B005','Falha dupla no Windows', 'O teste força falhas simultâneas de ftruncate e unlink? Guarda o recibo e verifica o replay? Distingue a simulação em Linux da validação anterior no Windows.'),
- ('testes-importacao','B033','Numeração após retoma', 'O caso de resposta perdida combina {NUM} e verificação de todos os títulos, inclusive depois da retoma?'),
- ('testes-importacao','B029','Permissões do importador', 'As pastas de progresso e de destino sem escrita verificam se chmod surtiu efeito, sem falsos negativos com privilégios elevados?'),
- ('albuns','B014','Pai inválido ao converter álbum', 'O teste exige HTTP 200 e a mensagem específica de pai inválido além de manter o ficheiro, o tipo e a foto?'),
- ('integracao','B017/B019/B023','Permissões na limpeza e na edição', 'Os três cenários da origem sem escrita, ficheiro ilegível e edição sem escrita verificam o efeito de chmod? O que fica coberto se o processo tiver privilégios?'),
- ('integracao','B024','POST fora de prazo', 'Há POST direto com formulário válido nos dois modos fora da janela do concurso? A recusa é do servidor e não apenas do formulário?'),
- ('limpeza','B076','Origem alterada durante cópia', 'Quando a origem muda ou desaparece, a cópia única está protegida e o administrador pode repetir? Inclui o caso em que não se conseguem criar ligações físicas.'),
- ('limpeza','B077','Envios incompletos', 'Os registos ORPHAN já não aparecem como removíveis na limpeza de autores e origens? Verifica formulários obsoletos, reatribuição e poda sem eliminar envios ativos.'),
- ('albuns','B133','Ressincronização de tamanhos', 'A atualização de tamanhos não nulos em stats tem limite de trabalho por pedido e retoma correta? Examina confirmação, fim de tempo e galerias grandes.'),
- ('imagens-entrada','B163/B164/B165','Comentários após reativação', 'Desativar e voltar a ativar comentários deixa as novas fotos com a preferência correta? Testa envio rápido, normal e a opção individual.'),
- ('imagens-entrada','B158','Limites ao rodar', 'A recusa de rotação que excede as dimensões atuais é intencional ou regressão? Verifica aviso, ficheiro e metadados.'),
- ('imagens-gestao','B187/B181','Fotos bloqueadas na atualização', 'A contagem antiga já descontava fotos bloqueadas. A migração evita novo desconto indevido ao desaprovar ou apagar? Verifica autor, comentários, config e índice.'),
- ('imagens-entrada','B205','Rotação e gravação parcial', 'A falha de ângulo, função, dimensão ou escrita tem mensagem adequada e impede atualização parcial, contagem e notificações? Verifica upload misto, retoma e edição.'),
- ('phpunit','B230','Reposição dos comentários', 'A foto 1 da fixture anterior tinha mesmo zero comentários? Verifica a premissa e se o teste apanha a perda de comentários ao voltar a contar a foto.'),
- ('funcionais','B237','Permissão de listar galerias', 'A asserção de TOTAL_PEGAS_SPRINTF / TOTAL_PGALLERIES em alpha agora controla a_list explicitamente e testa a ligação correta? Confere também test_albums.py.'),
-]
-FIXES = {group:{f'O{i:02d}':item[1:] for i,item in enumerate(OBS,1) if item[0]==group} for group in GROUPS}
+GROUPS = {'funcionais': [88, 89],
+ 'importacao': range(33, 43),
+ 'testes-importacao': [3, 6, 16, 17],
+ 'limpeza': range(22, 33),
+ 'testes-limpeza': [4, 5, 8, 13],
+ 'albuns': [11, 43, 45, 46, 47],
+ 'concursos': [12, 44, 49, 50],
+ 'envio': [52, 68],
+ 'rotacao': [7, 51, 53, 55, 56, 57, 58, 59, 60, 61, 62],
+ 'integracao': [10, 15, 19, 64, 65, 66, 67],
+ 'imagens-gestao': [48, 54, 63, 69],
+ 'exif': [14, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+ 'ci': [1, 2, 9, 18, 20, 21],
+ 'phpunit': range(82, 88)}
+FIXES = {'funcionais': {'F-037': ('3.4.3',
+                          'Mensagem de ativação das extensões',
+                          'No phpBB 3.3.19, o teste de ativação verifica o sucesso real? Identifica a origem da mensagem usada '
+                          'pelo fórum e pelos três módulos adicionais.'),
+                'O18': ('B237',
+                        'Permissão de listar galerias',
+                        'A asserção de TOTAL_PEGAS_SPRINTF / TOTAL_PGALLERIES em alpha agora controla a_list explicitamente e '
+                        'testa a ligação correta? Confere também test_albums.py. Confere os dois sentidos, com e sem permissão.'),
+                'R14': ('B287/266–353',
+                        'Cobertura funcional',
+                        'Estão cobertos os cenários alpha e beta e as duas direções de listagem das galerias pessoais?')},
+ 'importacao': {'F-001': ('3.4.3',
+                          'Cores e conteúdo das fotos importadas',
+                          'Ao reduzir dois JPEG de 1500 × 800, um vermelho e um azul, no mesmo lote do ACP, os ficheiros finais '
+                          'conservam as cores e o conteúdo de cada original?'),
+                'F-008': ('3.4.3',
+                          'Nomes de ficheiros com acentos',
+                          'Num sistema UTF-8, a seleção de férias.jpg no ACP permite importar a foto correta juntamente com nomes '
+                          'ASCII sem deixar o original por processar?'),
+                'F-034': ('3.4.3',
+                          'Nomes que só diferem entre maiúsculas e minúsculas',
+                          'Num sistema que distingue maiúsculas de minúsculas, foo.jpg e Foo.jpg aparecem como escolhas '
+                          'independentes e podem ser importadas separadamente?'),
+                'O01': ('B112',
+                        'Fila da versão 3.4.3',
+                        'A retoma reconhece a fila PHP antiga e o registo de erros, sem executar PHP, duplicar fotos ou errar a '
+                        'numeração e os totais? Confere nomes ambíguos.'),
+                'O02': ('B112',
+                        'Resposta do COMMIT perdida',
+                        'Uma gravação concluída com retorno false já não exibe uma falsa mensagem de insucesso? Verifica a '
+                        'mensagem, a retoma e as contagens.'),
+                'O03': ('B114/B115',
+                        'Interrupção e concorrência',
+                        'Morte do processo antes de gravar, timeout, nova interrupção na limpeza e dois escritores sem exclusão '
+                        'efetiva. Restam cópias ou progresso órfão? Os ficheiros e contadores estão corretos? Verifica ainda '
+                        'interrupção entre truncar/apagar progresso e remover recibo, totais e erros sem repetições.'),
+                'R01': ('B111',
+                        'Fila antiga e nomes ambíguos',
+                        'Como termina a recuperação em caso de nomes ambíguos e links simbólicos?')},
+ 'testes-importacao': {'F-025': ('3.4.3',
+                                 'Pasta de progresso sem acesso de escrita',
+                                 'Sem permissão para escrever o ficheiro de progresso, o ACP comunica a falha e evita anunciar a '
+                                 'criação do lote ou redirecionar para uma fila inexistente?'),
+                       'F-026': ('3.4.3',
+                                 'Créditos num lote parcialmente importado',
+                                 'Num lote de três fotos com duas inserções bem-sucedidas, o total da galeria e o crédito do autor '
+                                 'aumentam apenas pelas fotos guardadas?'),
+                       'F-035': ('3.4.3',
+                                 'Autor inexistente na importação',
+                                 'O que acontece ao indicar um autor inexistente na importação? Compara com o campo em branco e '
+                                 'confirma a atribuição das fotos e a criação de álbuns.'),
+                       'F-042': ('3.4.3',
+                                 'Lotes iniciados no mesmo segundo',
+                                 'Dois pedidos da mesma sessão no mesmo segundo, antes de concluir qualquer lote, mantêm ficheiros '
+                                 'de progresso, redirecionamentos e seleções independentes?'),
+                       'F-046': ('3.4.3',
+                                 'Ficheiro com extensão diferente do formato real',
+                                 'Ao rejeitar um PNG chamado sample.jpg, a importação preserva o original sem criar nenhuma cópia '
+                                 'na pasta de fotos nem registo na base de dados?'),
+                       'O04': ('B005',
+                               'Falha dupla no Windows',
+                               'O teste força falhas simultâneas de ftruncate e unlink? Guarda o recibo e verifica o replay? '
+                               'Distingue a simulação em Linux da validação anterior no Windows.'),
+                       'O05': ('B033',
+                               'Numeração após retoma',
+                               'O caso de resposta perdida combina {NUM} e verificação de todos os títulos, inclusive depois da '
+                               'retoma?'),
+                       'O06': ('B029',
+                               'Permissões do importador',
+                               'As pastas de progresso e de destino sem escrita verificam se chmod surtiu efeito, sem falsos '
+                               'negativos com privilégios elevados?'),
+                       'R02': ('B118/125/042–047/006',
+                               'Receção de lotes',
+                               'O que provam os casos do lote final, lote intermédio, resposta perdida e progresso ausente? '
+                               'Confere o ensaio duplo de I/O.')},
+ 'limpeza': {'F-002': ('3.4.3',
+                       'Recuperação de fotos sem perda de originais',
+                       'Ao recuperar fotos sem registo, uma pasta ou outra foto já ocupa o destino. Confirmar ou cancelar mantém '
+                       'os originais e os destinos intactos em modo normal e de depuração?'),
+             'F-005': ('3.4.3',
+                       'Quatro operações de limpeza do ACP',
+                       'A limpeza de fotos sem ficheiro ou autor, álbuns pessoais com fotos e poda funciona sem erros de '
+                       'argumentos? A eliminação só ocorre após confirmação?'),
+             'F-006': ('3.4.3',
+                       'Referências ao álbum pessoal mais recente',
+                       'Ao apagar o mais recente de três álbuns pessoais vazios, a limpeza atualiza a referência ao anterior e o '
+                       'estado do proprietário sem interromper a operação?'),
+             'F-013': ('3.4.3',
+                       'Identidade apresentada após reatribuir fotos',
+                       'Ao reatribuir ao administrador uma foto de um membro removido, o identificador, os nomes apresentado e '
+                       'normalizado e o perfil nas subscrições correspondem ao novo autor?'),
+             'O10': ('B076',
+                     'Origem alterada durante cópia',
+                     'Quando a origem muda ou desaparece, a cópia única está protegida e o administrador pode repetir? Inclui o '
+                     'caso em que não se conseguem criar ligações físicas.'),
+             'O11': ('B077',
+                     'Envios incompletos',
+                     'Os registos ORPHAN já não aparecem como removíveis na limpeza de autores e origens? Verifica formulários '
+                     'obsoletos, reatribuição e poda sem eliminar envios ativos.'),
+             'R03': ('B074/108',
+                     'Seleções sobrepostas e idioma',
+                     'A mesma foto sem origem e sem autor é processada apenas uma vez? Os textos russos ficaram traduzidos?')},
+ 'testes-limpeza': {'F-007': ('3.4.3',
+                              'Compatibilidade do módulo de limpeza',
+                              'O módulo de limpeza é sintaticamente compatível com PHP 7.2 e 7.3, tendo em conta as versões '
+                              'mínimas indicadas nos manifestos?'),
+                    'F-028': ('3.4.3',
+                              'Deteção e reposição de ficheiros em falta',
+                              'Na primeira verificação após apagar e depois repor uma foto, a lista e o indicador de ficheiro em '
+                              'falta refletem imediatamente o estado no disco?'),
+                    'F-044': ('3.4.3',
+                              'Mensagem de confirmação do novo autor',
+                              'Ao reatribuir uma foto ao administrador, a mensagem de confirmação em inglês identifica a conta '
+                              'selecionada e coincide com o autor guardado?'),
+                    'O08': ('B017/B019/B023',
+                            'Permissões na limpeza e na edição',
+                            'Os três cenários da origem sem escrita, ficheiro ilegível e edição sem escrita verificam o efeito de '
+                            'chmod? O que fica coberto se o processo tiver privilégios? Compara GALLERY_REQUIRE_PERMISSIONS com o '
+                            'ensaio Windows NTFS no CI.'),
+                    'R04': ('B089/090/010/024–030',
+                            'Substituição da origem',
+                            'Existe ainda intervalo em que a limpeza possa perder a origem? Há cenários reais sem hardlinks e com '
+                            'permissões restritas?')},
+ 'albuns': {'F-003': ('3.4.3',
+                      'Destino dos subálbuns antes da eliminação',
+                      'Ao eliminar um álbum com fotos e mover os subálbuns sem destino válido, o aviso mantém a árvore, os '
+                      'registos e os ficheiros intactos?'),
+            'F-014': ('3.4.3',
+                      'Ressincronização sem álbuns pessoais',
+                      'Sem galerias pessoais, a ressincronização no ACP em modo de depuração termina sem erros HTTP ou avisos e '
+                      'limpa valores antigos?'),
+            'F-027': ('3.4.3',
+                      'Limpeza das permissões de uma categoria',
+                      'Ao eliminar uma categoria vazia com uma permissão atribuída, desaparecem a categoria e a respetiva '
+                      'associação ao papel de acesso?'),
+            'O07': ('B014',
+                    'Pai inválido ao converter álbum',
+                    'O teste exige HTTP 200 e a mensagem específica de pai inválido além de manter o ficheiro, o tipo e a foto?'),
+            'R06': ('B156',
+                    'Transação de eliminação',
+                    'Um erro na BD pode deixar alterações parciais no álbum, subálbuns ou fotos? Quando são removidos os '
+                    'ficheiros?')},
+ 'concursos': {'F-015': ('3.4.3',
+                         'Data de fim de concurso em branco',
+                         'Ao criar um concurso com início e votação válidos mas sem data final, o formulário em PHP 8 permite '
+                         'corrigir a data sem erro de tipo?'),
+               'F-016': ('3.4.3',
+                         'Envios antes da abertura do concurso',
+                         'Um concurso com início amanhã recusa envios rápidos e normais antes da abertura e permite ambos durante '
+                         'o período de participação?'),
+               'F-017': ('3.4.3',
+                         'Elegibilidade dos vencedores',
+                         'Ao fechar e ressincronizar um concurso com fotos aprovadas, pendentes e temporárias, quais podem '
+                         'integrar o pódio? Verifica com e sem votos.'),
+               'F-018': ('3.4.3',
+                         'Reabertura de um concurso',
+                         'Prolongar no ACP a data de fim de um concurso já encerrado reabre o concurso e remove classificações e '
+                         'referências a vencedores anteriores?'),
+               'F-019': ('3.4.3',
+                         'Transferência de uma foto premiada',
+                         'Ao mover uma foto premiada para um álbum normal via moderação ou ACP, o destino fica sem classificação e '
+                         'o concurso de origem é atualizado?'),
+               'F-031': ('3.4.3',
+                         'Hora de Lisboa nas datas dos concursos',
+                         'Com o fuso Europe/Lisbon, ao programar no inverno um concurso para o verão, cada data usa o desvio '
+                         'horário respetivo e mantém a hora local?'),
+               'F-032': ('3.4.3',
+                         'Notas apresentadas na primeira visita após o fecho',
+                         'Na primeira visita após o fim do concurso, a página mostra as mesmas pontuações e classificações que a '
+                         'segunda visita?'),
+               'O12': ('B133',
+                       'Ressincronização de tamanhos',
+                       'A atualização de tamanhos não nulos em stats tem limite de trabalho por pedido e retoma correta? Examina '
+                       'confirmação, fim de tempo e galerias grandes.'),
+               'R05': ('B145/022',
+                       'Tamanho e continuação',
+                       'Tamanhos antigos de fotos em falta, diretórios inacessíveis, limite de tempo e integridade da continuação '
+                       'de stats estão tratados?')},
+ 'envio': {'F-021': ('3.4.3',
+                     'Resposta a um envio rápido',
+                     'No envio rápido de uma foto, o número de resultados e URLs na resposta corresponde ao número de fotos e '
+                     'registos efetivamente guardados?'),
+           'F-023': ('3.4.3',
+                     'Preferência de comentários',
+                     'Com controlo individual ativo e comentários desligados nas preferências, o formulário e a foto enviada pelo '
+                     'modo rápido respeitam a opção guardada?'),
+           'F-030': ('3.4.3',
+                     'Espaço ocupado pelas fotos redimensionadas',
+                     'Depois de um envio rápido com redução, o tamanho registado na base de dados e usado nas estatísticas do ACP '
+                     'corresponde ao ficheiro final guardado?'),
+           'O13': ('B163/B164/B165',
+                   'Comentários após reativação',
+                   'Desativar e voltar a ativar comentários deixa as novas fotos com a preferência correta? Testa envio rápido, '
+                   'normal e a opção individual.'),
+           'R07': ('B182/179',
+                   'Quota e lote',
+                   'Se a quota diminui entre passos, inclusive para zero, há falsos sucessos, títulos perdidos, duplicações ou '
+                   'ficheiros órfãos? Verifica a escolha de comentários.'),
+           'R15': ('Concorrência',
+                   'Dois envios com uma vaga',
+                   'Dois envios normais do mesmo membro com uma única vaga podem ambos gravar? Verifica também moderação e falha '
+                   'do UPDATE da segunda foto sem rotação após a primeira ter rodado. Confere contagens, resposta e retoma. '
+                   'Distingue testes e leitura.'),
+           'R16': ('Repetição',
+                   'Envio duplo',
+                   'O que acontece se dois processos concluírem o mesmo formulário sem rotação? Confere o estado exigido no UPDATE '
+                   'e créditos.')},
+ 'rotacao': {'F-004': ('3.4.3',
+                       'Rotação numa edição recusada',
+                       'Editar uma foto com título vazio e rotação de 90° preserva o título anterior, as dimensões e os bytes do '
+                       'original quando há erro?'),
+             'F-029': ('3.4.3',
+                       'Limites de tamanho após rotação',
+                       'Com altura máxima de 1024, que regra se aplica à edição que roda uma foto de 1200 × 900 em 90°? Verifica o '
+                       'aviso, as dimensões e o original.'),
+             'O14': ('B158',
+                     'Limites ao rodar',
+                     'A recusa de rotação que excede as dimensões atuais é intencional ou regressão? Verifica aviso, ficheiro e '
+                     'metadados.'),
+             'O16': ('B205',
+                     'Rotação e gravação parcial',
+                     'A falha de ângulo, função, dimensão ou escrita tem mensagem adequada e impede atualização parcial, contagem '
+                     'e notificações? Verifica upload misto, retoma e edição.'),
+             'R08': ('B171/188',
+                     'Edição atómica e formatos',
+                     'Confere UPDATE falhado, resposta a COMMIT perdida, aliases, Windows, GIF e PNG. Há ficheiros e BD '
+                     'inconsistentes?'),
+             'R17': ('Novo formulário',
+                     'Preservação da rotação',
+                     'Depois de diminuir a quota entre passos, o formulário de repetição repõe também ângulos válidos de 90 e 270 '
+                     'graus? O que acontece ao repetir?')},
+ 'integracao': {'F-012': ('3.4.3',
+                          'Contagem de fotos ao apagar um álbum pessoal',
+                          'Com uma foto publicada noutro álbum, apagar um álbum pessoal vazio ou com um envio inacabado mantém a '
+                          'contagem da foto publicada?'),
+                'F-033': ('3.4.3',
+                          'Segunda página das subscrições',
+                          'Com 16 subscrições e 15 por página, a navegação do UCP permite chegar à última foto em ecrãs largos e '
+                          'estreitos? A ordem é estável entre páginas?'),
+                'F-043': ('3.4.3',
+                          'Nomes acessíveis nas caixas de seleção',
+                          'Cada caixa de seleção das subscrições tem um nome acessível que identifica a foto correspondente? '
+                          'Distingue a inspeção do HTML do uso de tecnologias de apoio.'),
+                'O09': ('B024',
+                        'POST fora de prazo',
+                        'Há POST direto com formulário válido nos dois modos fora da janela do concurso? A recusa é do servidor e '
+                        'não apenas do formulário?'),
+                'R13': ('B035/052',
+                        'Testes de recusa de envio',
+                        'Confere ficheiros deixados após recusa e se o teste de extensão incorreta admite que a fila não seja '
+                        'criada indevidamente.'),
+                'R18': ('Pedido AJAX',
+                        'Envio misto',
+                        'Com um JPEG válido seguido por ficheiro vazio num único pedido AJAX, o primeiro fica acessível? Confere a '
+                        'resposta, BD, disco e fluxo normal do cliente.')},
+ 'imagens-gestao': {'F-009': ('3.4.3',
+                              'Total de fotos após eliminação pela moderação',
+                              'Ao eliminar a única foto contabilizada através da moderação, os contadores do álbum e da galeria '
+                              'passam a zero? Verifica também o fluxo na interface.'),
+                    'F-010': ('3.4.3',
+                              'Bloqueio e nova aprovação',
+                              'Como variam os totais públicos ao bloquear uma foto aprovada e voltar a aprová-la? Confere o estado '
+                              'e o número de fotos visíveis em cada etapa.'),
+                    'F-011': ('3.4.3',
+                              'Comentários de vários autores',
+                              'Ao retirar duas fotos de autores diferentes com três e cinco comentários, os totais diminuem em '
+                              'duas fotos e oito comentários e os créditos de ambos são atualizados?'),
+                    'F-022': ('3.4.3',
+                              'Destinatários na recusa de várias fotos',
+                              'Ao recusar fotos de dois autores, ambos são destinatários das notificações no mesmo álbum e em '
+                              'álbuns diferentes? Distingue a chamada ao serviço da entrega.'),
+                    'O15': ('B187/B181',
+                            'Fotos bloqueadas na atualização',
+                            'A contagem antiga já descontava fotos bloqueadas. A migração evita novo desconto indevido ao '
+                            'desaprovar ou apagar? Verifica autor, comentários, config e índice.'),
+                    'R09': ('B198/196–205',
+                            'Moderação em simultâneo',
+                            'Os contadores e créditos são corretos após duas aprovações concorrentes, sessão antiga ou erro de '
+                            'crédito?')},
+ 'exif': {'F-024': ('3.4.3',
+                    'Visibilidade inicial dos dados EXIF',
+                    'Na mesma foto JPG, alterar user_viewexif alterna o estado inicial do painel EXIF no prosilver? Verifica o '
+                    'HTML e a influência de JavaScript.'),
+          'F-040': ('3.4.3',
+                    'Cópias de segurança no pacote',
+                    'O ZIP de distribuição documentado e o git archive incluem o modelo EXIF correto e excluem a cópia .bkp? Que '
+                    'resultado dá o validador de extensões do phpBB?'),
+          'F-045': ('3.4.3',
+                    'Leitura de EXIF em ficheiros JPEG',
+                    'Com o mesmo JPEG enviado como .jpg e .jpeg, ambas as extensões permitem guardar e apresentar os dados EXIF e '
+                    'o modelo da câmara?'),
+          'R10': ('B244–246',
+                  'Cache e formatos',
+                  'Com cache truncada, apenas campos desconhecidos, .JPEG maiúsculo ou texto fora de UTF-8 o resultado é '
+                  'adequado?')},
+ 'ci': {'F-039': ('3.4.3',
+                  'Origem dos indicadores do README',
+                  'Os indicadores do README identificam corretamente se os resultados apresentados pertencem a este repositório ou '
+                  'ao projeto de origem?'),
+        'F-041': ('3.4.3',
+                  'Versão do servidor PostgreSQL nos testes',
+                  'Cada tarefa da matriz PostgreSQL usa a versão pedida, sobretudo da 14 à 17? Distingue os nomes das tarefas das '
+                  'versões verificadas no servidor.'),
+        'R11': ('B054/055/058/048',
+                'Provas em CI',
+                'Como é validado EPV? O teste verifica a versão do PostgreSQL via TCP? Distingue o que correram outros jobs.')},
+ 'phpunit': {'F-038': ('3.4.3',
+                       'Asserções e cobertura dos testes unitários',
+                       'Os testes de permissões, avaliações e eventos incluem asserções úteis? O teste de URL corre ou depende das '
+                       'permissões do ambiente? Distingue falhas, omissões e testes ignorados.'),
+             'O17': ('B230',
+                     'Reposição dos comentários',
+                     'A foto 1 da fixture anterior tinha mesmo zero comentários? Verifica a premissa e se o teste apanha a perda '
+                     'de comentários ao voltar a contar a foto. Inclui a migração '
+                     'test_upgrade_recounts_comments_only_on_visible_images.'),
+             'R12': ('B260/262',
+                     'Contagem de comentários e traduções',
+                     'Confere migração, várias fotos visíveis do mesmo autor e asserções do mock de idioma.')}}
 STATES = ['Resolvida', 'Parcial', 'Persiste', 'Intencional', 'Refutada', 'Inconclusiva']
+EXPECTED = {'funcionais': 161,
+ 'importacao': 12,
+ 'testes-importacao': 24,
+ 'limpeza': 19,
+ 'testes-limpeza': 20,
+ 'albuns': 20,
+ 'concursos': 19,
+ 'envio': 18,
+ 'rotacao': 19,
+ 'integracao': 18,
+ 'imagens-gestao': 19,
+ 'exif': 5,
+ 'ci': 1,
+ 'phpunit': 253}
 
 def check(ok, error):
     if not ok:
@@ -50,14 +366,14 @@ def guard():
     data = json.loads(subprocess.check_output(['gh','api',f'repos/{REPO}/pulls/3']))
     check(data['head']['repo']['full_name']==REPO and data['user']['login']=='Blackspirits' and
           data['state']=='open' and not data['merged'] and not data.get('auto_merge') and data['base']['sha']==BASE and
-          data['head']['sha']==HEAD and (data['changed_files'],data['additions'],data['deletions'])==(84,4463,1663),
+          data['head']['sha']==HEAD and (data['changed_files'],data['additions'],data['deletions'])==(89,5824,1879),
           'The review target changed')
 
 def git(*args):
     return subprocess.check_output(['git', *args]).decode('utf-8')
 
 def manifest():
-    check(sorted(i for group in GROUPS.values() for i in group)==list(range(1,85)), 'Group partition')
+    check(sorted(i for group in GROUPS.values() for i in group)==list(range(1,90)), 'Group partition')
     ns=git('diff','--no-renames','--numstat',BASE,HEAD)
     expected={f:[int(a),int(d)] for a,d,f in (s.split('\t',2) for s in ns.splitlines())}
     diff=git('diff','--no-ext-diff','--no-renames','--no-color','--diff-algorithm=myers','--unified=3',BASE,HEAD)
@@ -104,13 +420,13 @@ def manifest():
                 blocks.append((group,path,ranges,lines))
             elif lines:
                 blocks[-1][3].extend(lines)
-    check(counts==expected and len(counts)==84 and len(changes)==6126 and hunks==293,'Incomplete diff')
+    check(counts==expected and len(counts)==89 and len(changes)==7703 and hunks==315,'Incomplete diff')
     result=[]
     for j,(group,path,(minus,plus),lines) in enumerate(blocks,1):
         span=lambda nums: '-' if not nums else str(nums[0]) if len(nums)==1 else str(nums[0])+'–'+str(nums[-1])
         result.append(dict(id=f'B{j:03}',group=group,path=path,removed=len(minus),added=len(plus),
                            old=span(minus),new=span(plus),diff='\n'.join(lines)))
-    check(sum(b['removed'] for b in result)==1663 and sum(b['added'] for b in result)==4463,'Invalid totals')
+    check(sum(b['removed'] for b in result)==1879 and sum(b['added'] for b in result)==5824,'Invalid totals')
     return result
 
 def clean(t):
@@ -120,7 +436,7 @@ def clean(t):
 
 def prepare(blocks):
     fields={b['id']:{'type':'string'} for b in blocks}
-    fields.update(cobertura={'type':'string','enum':['integral','incompleta']},problemas={'type':'array','items':{'type':'string'}},limites={'type':'string'})
+    fields.update(leitura_das_linhas={'type':'string','enum':['li_e_avaliei_todas_as_linhas_do_segmento','faltam_linhas_por_avaliar']},problemas={'type':'array','items':{'type':'string'}},limites={'type':'string'})
     wanted=FIXES[blocks[0]['group']]
     verdict={'type':'object','properties':{'estado':{'type':'string','enum':STATES},'prova':{'type':'string'}},
              'required':['estado','prova'],'additionalProperties':False}
@@ -143,8 +459,9 @@ def prepare(blocks):
 def validate(blocks,response):
     ids=set(b['id'] for b in blocks)
     fixes=FIXES.get(blocks[0]['group'],{})
-    check(set(response)==ids|set(fixes)|{'cobertura','limites','problemas'},'Missing or extra blocks')
-    check(response['cobertura']=='integral', 'Claude explicitly marked partial coverage')
+    check(set(response)==ids|set(fixes)|{'leitura_das_linhas','limites','problemas'},'Missing or extra blocks')
+    if response['leitura_das_linhas']!='li_e_avaliei_todas_as_linhas_do_segmento':
+        raise ValueError('Missing line assessment. ' + clean(response['limites'])[:420].replace('%',' '))
     check(isinstance(response['problemas'],list), 'Expected a problem list')
     for b in blocks:
         note=clean(response[b['id']])
@@ -163,7 +480,7 @@ def tests(part,measured):
     check(measured['head']==HEAD and measured['part']==part and measured['platform']=='Linux' and measured['db']=='SQLite','Wrong test environment or target')
     items=measured['tests']
     check(type(items)==dict and items and all(r in ('pass','fail','error','skip') for r in items.values()),'Missing test results')
-    expected=dict(zip(GROUPS,[8,13,14,17,15,12,3,2,1,251,3]))
+    expected=EXPECTED
     check(measured['executed']==len(items)==expected[part], 'Incomplete test run for '+part)
     check(measured['phpbb']=='3.3.19' and re.fullmatch(r'8\.3\.[0-9]+',measured['php']),'Unexpected versions')
     for key in items:clean(key)
@@ -219,17 +536,18 @@ def publish(folder,blocks):
         limits.append('- **'+part+'** · '+clean(data['limits']))
     check(len(notes)==len(blocks),'Missing review notes')
     run=f"https://github.com/{REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
-    check(sorted(fixes)==[f'O{i:02}' for i in range(1,19)],'Expected 18 separate verdicts')
-    lines=[f'### [Claude Code · revisão e testes]({run}) · PR #3 · `{HEAD[:7]}`',
-           f'**84 ficheiros, 4 463 linhas adicionadas e 1 663 removidas**. Os 293 trechos entre `{BASE[:7]}` e `{HEAD[:7]}` foram divididos em {len(blocks)} blocos. Os onze grupos deram uma conclusão por bloco e declararam cobertura integral. Esta verificação de cobertura não garante ausência de falhas.',
-           '### [18 observações anteriores](https://github.com/Blackspirits/phpbbgallery/pull/3#issuecomment-8146133027)',
-           '\n'.join(fixes[k] for k in sorted(fixes)),
-           '### Ensaios iniciados por Claude Code',
-           'Cada grupo executou testes isolados no Linux através da ferramenta da revisão. Os conjuntos podem sobrepor-se. Os nomes e resultados estão nos [resumos da execução]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52272360423).',
-           '| Grupo | Passaram | Falharam ou deram erro | Ignorados |\n|---|---:|---:|---:|\n'+'\n'.join(proof),
+    pr=f'https://github.com/{REPO}/pull/'
+    check(len(fixes)==80 and set(fixes)=={k for v in FIXES.values() for k in v},'Incomplete set of verdicts')
+    lines=[f'### [Claude Code · revisão e testes]({run}) · PR #3 · \x60{HEAD[:7]}\x60',
+           f'**89 ficheiros, 5 824 linhas adicionadas e 1 879 removidas**. Os 315 trechos entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Cada grupo declarou ter avaliado todas as linhas e deu uma conclusão por bloco. Esta verificação de cobertura não garante ausência de falhas.',
            '### Possíveis regressões e outros pontos a confirmar']
     lines.extend(['- '+s for s in issues] or ['Sem problema adicional assinalado pelos revisores.'])
-    lines.extend(['### Âmbito e limites','\n'.join(limits)])
+    for prefix,title,link in [('F','44 pontos originais','2#issuecomment-8093050260'),('O','18 observações anteriores','3#issuecomment-8146133027'),('R','Riscos da última revisão e cenários adicionais','3#issuecomment-8147582819')]:
+        lines.extend(['### ['+title+']('+pr+link+')','\n'.join(fixes[k] for k in sorted(fixes) if k.startswith(prefix))])
+    lines.extend(['### Ensaios iniciados por Claude Code',
+           'Os conjuntos de testes em Linux podem sobrepor-se. A lista com os resultados está nos [resumos da revisão]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52280619475).',
+           '| Grupo | Passaram | Falharam ou deram erro | Ignorados |\n|---|---:|---:|---:|\n'+'\n'.join(proof),
+           '### Âmbito e limites','\n'.join(limits)])
     intro='\n\n'.join(lines)
     details=[]
     for path in dict.fromkeys(b['path'] for b in blocks):
@@ -239,8 +557,10 @@ def publish(folder,blocks):
             details.append('- {id} −{old} / +{new} · '.format(**b)+notes[b['id']])
     appendix='\n\n<details><summary>Conclusões por bloco · linhas na base (−) e no PR (+)</summary>\n'+'\n'.join(details)+'\n\n</details>'
     if len(intro)+len(appendix)>64000:
-        appendix='\n\nAs conclusões individuais estão nos resumos de cada grupo na [execução]('+run+').\n\n'+'\n'.join(
+        appendix='\n\nAs conclusões individuais estão nos [resumos dos grupos]('+run+').\n\n'+'\n'.join(
             '- \x60'+path+'\x60 · '+', '.join(b['id'] for b in blocks if b['path']==path) for path in dict.fromkeys(b['path'] for b in blocks))
+    if len(intro)+len(appendix)>65000:
+        appendix='\n\nNotas individuais nos [resumos dos grupos]('+run+').'
     check(len(intro+appendix)<=65000,'Comment too large')
     return intro+appendix
 
@@ -251,6 +571,7 @@ if __name__=='__main__':
     if mode=='prepare':
         prepare([b for b in blocks if b['group']==os.environ['PART']])
     if mode=='publish':
+        root=Path(os.environ['RUNNER_TEMP'])/'responses'
         body=publish(Path(os.environ['RUNNER_TEMP'])/'responses',blocks)
         guard()
         subprocess.run(['gh','api',f'repos/{REPO}/issues/3/comments','--method','POST','--input','-','--jq','.html_url'],
