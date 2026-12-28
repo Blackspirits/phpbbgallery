@@ -8,24 +8,24 @@ import subprocess
 import sys
 
 BASE = 'd123ada0d5895763506c8fd102e8d5d9d192234c'
-HEAD = 'cd1148f662b383586a099e1681dd59d5ca03d2c8'
+HEAD = '194a0b617acf112b38c6dff6907404eb146330c9'
 REPO = 'Blackspirits/phpbbgallery'
-GROUPS = {'funcionais': [113, 114, 115],
+GROUPS = {'funcionais': [115, 116, 117],
  'importacao': [37, 38, 39, 40, 41, 42, 43, 44, 45, 46],
  'testes-importacao': [3, 6, 18, 19],
  'limpeza': [26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36],
  'testes-limpeza': [4, 5, 9, 15],
- 'albuns': [12, 13, 47, 49, 51, 52],
- 'concursos': [14, 48, 54, 55],
- 'envio': [58, 89, 93],
- 'rotacao': [8, 56, 59],
- 'integracao': [11, 17, 23, 88, 90, 91, 92],
- 'imagens-gestao': [53, 57, 60, 85, 86, 94],
- 'exif': [16, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106],
+ 'albuns': [12, 13, 47, 49, 52, 53, 51, 58],
+ 'concursos': [14, 48, 55, 56],
+ 'envio': [60, 91, 95],
+ 'rotacao': [8, 57, 61],
+ 'integracao': [11, 17, 23, 90, 92, 93, 94],
+ 'imagens-gestao': [54, 59, 62, 87, 88, 96],
+ 'exif': [16, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108],
  'ci': [1, 2, 10, 20, 24, 25],
- 'phpunit': [107, 108, 109, 110, 111, 112],
- 'publicacao': [21, 22, 50, 7, 87],
- 'idiomas': [61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84]}
+ 'phpunit': [109, 110, 111, 112, 113, 114],
+ 'publicacao': [21, 22, 50, 7, 89],
+ 'idiomas': [63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86]}
 FIXES = {'funcionais': {'F-037': ('3.4.3',
                           'Mensagem de ativação das extensões',
                           'No phpBB 3.3.19, o teste de ativação verifica o sucesso real? Identifica a origem da '
@@ -39,8 +39,9 @@ FIXES = {'funcionais': {'F-037': ('3.4.3',
                         'sentidos, com e sem permissão.'),
                 'R14': ('B287/266–353',
                         'Cobertura funcional',
-                        'Estão cobertos os cenários alpha e beta e as duas direções de listagem das galerias '
-                        'pessoais?')},
+                        'Verifica os casos alpha/beta. Os dois sentidos de a_list são conceder e revogar a permissão '
+                        'de mostrar o total de galerias pessoais, com zero e com quatro álbuns. O diretório tem ordem '
+                        'alfabética fixa. Ver test_review_followup.py e test_albums.py.')},
  'importacao': {'F-001': ('3.4.3',
                           'Cores e conteúdo das fotos importadas',
                           'Ao reduzir dois JPEG de 1500 × 800, um vermelho e um azul, no mesmo lote do ACP, os '
@@ -183,7 +184,12 @@ FIXES = {'funcionais': {'F-037': ('3.4.3',
             'A02': ('B177',
                     'Falha de eliminação depois do commit',
                     'Verifica se falhas de remoção no disco continuam silenciosas. Avalia prevenção, aviso no ACP, '
-                    'registo e falhas ao mover, confirmar ou reverter um álbum.')},
+                    'registo e falhas ao mover, confirmar ou reverter um álbum.'),
+            'T08': ('R14 de cd1148f',
+                    'Diretório e paginação',
+                    'As letras e # em gallery/users filtram corretamente? Confere o filtro ao avançar e voltar uma '
+                    'página no ensaio do grupo integracao em test_review_followup.py. Verifica as permissões e '
+                    'regressões na listagem.')},
  'concursos': {'F-015': ('3.4.3',
                          'Data de fim de concurso em branco',
                          'Ao criar um concurso com início e votação válidos mas sem data final, o formulário em PHP 8 '
@@ -344,7 +350,11 @@ FIXES = {'funcionais': {'F-037': ('3.4.3',
                     'T03': ('B264',
                             'Notificação e rollback',
                             'Uma notificação de recusa pode sobreviver ao rollback do álbum? Verifica a BD e se há '
-                            'email no phpBB padrão.')},
+                            'email no phpBB padrão.'),
+                    'T07': ('B230 de cd1148f',
+                            'Aprovação em vários álbuns',
+                            'Confere que a quota de um álbum não oculta aprovações nem impede processar o outro, em '
+                            'ambas as ordens, incluindo logs, mensagens, duplicação e totais.')},
  'exif': {'F-024': ('3.4.3',
                     'Visibilidade inicial dos dados EXIF',
                     'Na mesma foto JPG, alterar user_viewexif alterna o estado inicial do painel EXIF no prosilver? '
@@ -412,16 +422,16 @@ EXPECTED = {'funcionais': 162,
  'testes-importacao': 31,
  'limpeza': 20,
  'testes-limpeza': 21,
- 'albuns': 32,
- 'concursos': 31,
+ 'albuns': 34,
+ 'concursos': 32,
  'envio': 31,
  'rotacao': 39,
- 'integracao': 35,
- 'imagens-gestao': 32,
- 'exif': 5,
+ 'integracao': 37,
+ 'imagens-gestao': 35,
+ 'exif': 6,
  'ci': 1,
  'phpunit': 256,
- 'publicacao': 16,
+ 'publicacao': 18,
  'idiomas': 7}
 
 def check(ok, error):
@@ -432,14 +442,14 @@ def guard():
     data = json.loads(subprocess.check_output(['gh','api',f'repos/{REPO}/pulls/3']))
     check(data['head']['repo']['full_name']==REPO and data['user']['login']=='Blackspirits' and
           data['state']=='open' and not data['merged'] and not data.get('auto_merge') and data['base']['sha']==BASE and
-          data['head']['sha']==HEAD and (data['changed_files'],data['additions'],data['deletions'])==(115,7921,2126),
+          data['head']['sha']==HEAD and (data['changed_files'],data['additions'],data['deletions'])==(117,8073,2175),
           'The review target changed')
 
 def git(*args):
     return subprocess.check_output(['git', *args]).decode('utf-8')
 
 def manifest():
-    check(sorted(i for group in GROUPS.values() for i in group)==list(range(1,116)), 'Group partition')
+    check(sorted(i for group in GROUPS.values() for i in group)==list(range(1,118)), 'Group partition')
     ns=git('diff','--no-renames','--numstat',BASE,HEAD)
     expected={f:[int(a),int(d)] for a,d,f in (s.split('\t',2) for s in ns.splitlines())}
     diff=git('diff','--no-ext-diff','--no-renames','--no-color','--diff-algorithm=myers','--unified=3',BASE,HEAD)
@@ -486,13 +496,13 @@ def manifest():
                 blocks.append((group,path,ranges,lines))
             elif lines:
                 blocks[-1][3].extend(lines)
-    check(counts==expected and len(counts)==115 and len(changes)==10047 and hunks==358,'Incomplete diff')
+    check(counts==expected and len(counts)==117 and len(changes)==10248 and hunks==366,'Incomplete diff')
     result=[]
     for j,(group,path,(minus,plus),lines) in enumerate(blocks,1):
         span=lambda nums: '-' if not nums else str(nums[0]) if len(nums)==1 else str(nums[0])+'–'+str(nums[-1])
         result.append(dict(id=f'B{j:03}',group=group,path=path,removed=len(minus),added=len(plus),
                            old=span(minus),new=span(plus),diff='\n'.join(lines)))
-    check(sum(b['removed'] for b in result)==2126 and sum(b['added'] for b in result)==7921,'Invalid totals')
+    check(sum(b['removed'] for b in result)==2175 and sum(b['added'] for b in result)==8073,'Invalid totals')
     return result
 
 def clean(t):
@@ -603,15 +613,15 @@ def publish(folder,blocks):
     check(len(notes)==len(blocks),'Missing review notes')
     run=f"https://github.com/{REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
     pr=f'https://github.com/{REPO}/pull/'
-    check(len(fixes)==92 and set(fixes)=={k for v in FIXES.values() for k in v},'Incomplete set of verdicts')
+    check(len(fixes)==94 and set(fixes)=={k for v in FIXES.values() for k in v},'Incomplete set of verdicts')
     lines=[f'### [Claude Code · revisão e testes]({run}) · PR #3 · \x60{HEAD[:7]}\x60',
-           f'**115 ficheiros, 7 921 linhas adicionadas e 2 126 removidas**. Os 358 trechos entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Cada grupo declarou ter avaliado todas as linhas e deu uma conclusão por bloco. Esta verificação de cobertura não garante ausência de falhas.',
+           f'**117 ficheiros, 8 073 linhas adicionadas e 2 175 removidas**. Os 366 trechos entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Cada grupo declarou ter avaliado todas as linhas e deu uma conclusão por bloco. Esta verificação de cobertura não garante ausência de falhas.',
            '### Possíveis regressões e outros pontos a confirmar']
     lines.extend(['- '+s for s in issues] or ['Sem problema adicional assinalado pelos revisores.'])
-    for prefix,title,link in [('F','44 pontos originais','2#issuecomment-8093050260'),('O','18 observações anteriores','3#issuecomment-8146133027'),('R','Riscos anteriores e cenários adicionais','3#issuecomment-8147582819'),('A','Outros pontos de 984139d','3#issuecomment-8148833412'),('T','Verificações adicionais e cliente ZIP','3#issuecomment-8150153760')]:
+    for prefix,title,link in [('F','44 pontos originais','2#issuecomment-8093050260'),('O','18 observações anteriores','3#issuecomment-8146133027'),('R','Riscos anteriores e cenários adicionais','3#issuecomment-8147582819'),('A','Outros pontos de 984139d','3#issuecomment-8148833412'),('T','Verificações adicionais, cliente ZIP e alterações mais recentes','3#issuecomment-8151265603')]:
         lines.extend(['### ['+title+']('+pr+link+')','\n'.join(fixes[k] for k in sorted(fixes) if k.startswith(prefix))])
     lines.extend(['### Ensaios iniciados por Claude Code',
-           'Os conjuntos de testes em Linux podem sobrepor-se. A lista com os resultados está nos [resumos da revisão]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52298827123).',
+           'Os conjuntos de testes em Linux podem sobrepor-se. A lista com os resultados está nos [resumos da revisão]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52302940174).',
            '| Grupo | Passaram | Falharam ou deram erro | Ignorados |\n|---|---:|---:|---:|\n'+'\n'.join(proof),
            '### Âmbito e limites','\n'.join(limits)])
     intro='\n\n'.join(lines)

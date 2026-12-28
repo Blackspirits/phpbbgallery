@@ -6,13 +6,16 @@ import subprocess
 import sys
 import time
 
-HEAD = 'cd1148f662b383586a099e1681dd59d5ca03d2c8'
+HEAD = '194a0b617acf112b38c6dff6907404eb146330c9'
 GROUPS = {'funcionais': [],
  'importacao': ['test_import_recovery', 'test_import'],
  'testes-importacao': ['test_import', 'test_import_recovery'],
  'limpeza': ['test_cleanup'],
  'testes-limpeza': ['test_cleanup', 'test_gallery.GalleryTests.test_failed_write_preserves_the_original_and_title'],
- 'albuns': ['test_album_transaction', 'test_album_operations', 'test_albums'],
+ 'albuns': ['test_album_transaction',
+            'test_album_operations',
+            'test_albums',
+            'test_review_followup.ReviewFollowupTest.test_personal_directory_filters_and_pagination'],
  'concursos': ['test_albums', 'test_album_operations'],
  'envio': ['test_gallery', 'test_publication'],
  'rotacao': ['test_gallery', 'test_album_operations', 'test_publication'],

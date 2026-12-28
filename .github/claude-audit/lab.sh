@@ -2,7 +2,7 @@
 # Build before granting the credential. Only the pinned test suite and Gallery
 # files enter the test image, never checkout credentials or the host workspace.
 set -euo pipefail
-test "$(git rev-parse HEAD)" = cd1148f662b383586a099e1681dd59d5ca03d2c8
+test "$(git rev-parse HEAD)" = 194a0b617acf112b38c6dff6907404eb146330c9
 test "$(git -C .phpbb rev-parse HEAD)" = 10356c2c3be3804402c7616e18bb53d54c02f143
 here="$RUNNER_TEMP/gallery-audit"
 ctx="$here/context"
