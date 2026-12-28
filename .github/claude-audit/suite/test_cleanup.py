@@ -254,11 +254,16 @@ class CleanupTest(unittest.TestCase):
         f = self.f
         path = f.source / 'recover.jpg'
         image(path)
+        original = path.read_bytes()
         doc = self.request_delete(self.form('entry'), **{'entry[]': [path.name], 'move_to_import': 1})
         f.inbox.rename(f.inbox.with_name('offline'))
-        confirm(f, doc)
+        result = confirm(f, doc)
         self.assertEqual(f.status, 200)
-        self.assertTrue(path.is_file())
+        self.assertTrue(result.xpath('//*[contains(@class,"errorbox")]'))
+        self.assertIn('Check the source and import directories before trying again.', result.text_content())
+        self.assertEqual(path.read_bytes(), original)
+        self.assertFalse(f.inbox.exists())
+        self.assertEqual(self.admin_logs('clean_deletefiles'), [])
 
     def test_missing_source_scan_and_delete_use_current_disk_state(self):
         f = self.f

@@ -37,6 +37,27 @@ class AlbumOperationsTest(unittest.TestCase):
         cls.addClassCleanup(directory.cleanup)
         cls.template = install(Path(directory.name))
 
+    def test_translated_album_removal_log_keeps_each_destination(self):
+        # The log passes the photo destination, child destination and removed
+        # album, in that order. Translators can reorder the placeholders.
+        result = php(self.template, '-r', """
+            define('IN_PHPBB', true);
+            $logs = [];
+            foreach (glob('ext/phpbbgallery/core/language/*/info_acp_gallery_logs.php') as $path) {
+                $lang = [];
+                require $path;
+                $logs[basename(dirname($path))] = sprintf($lang['LOG_ALBUM_DEL_MOVE_IMAGES_MOVE_ALBUMS'],
+                    'photo-target', 'child-target', 'deleted-album');
+            }
+            echo json_encode($logs);
+        """)
+        logs = json.loads(result.stdout)
+        self.assertIn('de', logs)
+        for language, text in logs.items():
+            with self.subTest(language=language):
+                for name in ('photo-target', 'child-target', 'deleted-album'):
+                    self.assertEqual(text.count(name), 1, text)
+
     def test_unconfirmed_rollback_warns_in_the_acp_and_the_server_log(self):
         with fresh(self.template) as f:
             target = f.album('Target')
@@ -44,6 +65,16 @@ class AlbumOperationsTest(unittest.TestCase):
             before = path.read_bytes()
             driver = f.board / 'phpbb/db/driver/sqlite3.php'
             source = driver.read_text()
+            # Throw from the tree after the photo row has been removed.
+            query = '$this->last_query_text = $query;'
+            self.assertEqual(source.count(query), 1)
+            source = source.replace(query, r"""
+                $tree = dirname(__DIR__, 3) . '/tree-error';
+                if (strpos($query, 'DELETE FROM g_gallery_albums') === 0 && is_file($tree)) {
+                    unlink($tree);
+                    throw new \RuntimeException('Tree interrupted');
+                }
+            """ + query)
             marker = "return @$this->dbo->exec('ROLLBACK');"
             self.assertEqual(source.count(marker), 1)
             driver.write_text(source.replace(marker, r"""
@@ -83,8 +114,44 @@ class AlbumOperationsTest(unittest.TestCase):
                     self.assertNotIn('This album has been deleted successfully', doc.text_content())
                     self.assertEqual(f.value('SELECT image_album_id FROM g_gallery_images'), target)
                     self.assertEqual(path.read_bytes(), before)
+
+            # A confirmed retry must still propagate the original tree exception.
+            tree = f.board / 'tree-error'
+            tree.touch()
+            signal.write_text('exception')
+            result = php(f.board, '-r', """
+                define('IN_PHPBB', true);
+                $phpbb_root_path = './';
+                $phpEx = 'php';
+                require 'common.php';
+                $user->data['user_id'] = 2;
+                try {
+                    $phpbb_container->get('phpbbgallery.core.album.manage')->delete_album((int) $argv[1]);
+                } catch (RuntimeException $error) {
+                    echo $error->getMessage(), $db->get_transaction() ? ', open' : ', closed';
+                }
+            """, str(target))
+            self.assertTrue(result.stdout.strip().endswith('Tree interrupted, closed'), result.stdout[-500:])
+            self.assertFalse(tree.exists() or signal.exists())
+
+            # With neither rollback confirmed, the ACP must see the warning
+            # and stop before its normal footer can commit the open transaction.
+            form = album_form(f, 'delete', target)
+            tree.touch()
+            signal.write_text('double-exception')
+            doc = f.submit(form, action_images='delete', update='Submit')
+            self.assertFalse(tree.exists() or signal.exists())
+            self.assertEqual(f.status, 503)
+            self.assertIn('Could not confirm the database rollback', doc.text_content())
+            self.assertNotIn('Tree interrupted', doc.text_content())
+            self.assertEqual(f.value('SELECT album_id FROM g_gallery_albums'), target)
+            self.assertEqual(f.value('SELECT image_album_id FROM g_gallery_images'), target)
+            self.assertEqual(path.read_bytes(), before)
             f.logs.seek(0)
-            self.assertEqual(f.logs.read().count(f'Gallery rollback unconfirmed for album {target}'.encode()), 3)
+            log = f.logs.read()
+            warning = f'Gallery rollback unconfirmed for album {target}'.encode()
+            self.assertEqual(log.count(warning), 4)
+            self.assertEqual(log.count(warning + b' after RuntimeException'), 1)
 
     def test_denied_unlink_rolls_back_the_whole_tree(self):
         with fresh(self.template) as f:

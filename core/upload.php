@@ -121,8 +121,12 @@ class upload
 	private $file_descriptions = array();
 	private $file_names = array();
 	private $file_rotating = array();
-	/** @var array Names from the archive, by the name the entry was extracted under */
-	private $zip_entry_names = array();
+	/** @var array Original name and archive position keyed by generated file name */
+	private $zip_entries = array();
+	private $next_position = 0;
+	private $position = 0;
+	private $image_positions = array();
+	private $error_positions = array();
 
 	var $min_width = 0;
 	var $min_height = 0;
@@ -220,6 +224,7 @@ class upload
 		}
 		foreach ($files as $var)
 		{
+			$this->position = ++$this->next_position;
 			if ($this->file_limit && $this->uploaded_files >= $this->file_limit)
 			{
 				// An archive earlier in this request may already have filled the batch.
@@ -239,6 +244,7 @@ class upload
 				{
 					$this->uploaded_files++;
 					$this->images[] = (int) $image_id;
+					$this->image_positions[$image_id] = $this->position;
 				}
 			}
 		}
@@ -328,8 +334,10 @@ class upload
 			return false;
 		}
 
+		$this->zip_entries = array();
 		for ($i = 0; $i < $zip->numFiles; $i++)
 		{
+			$this->position = ++$this->next_position;
 			$name = (string) $zip->getNameIndex($i);
 			$normalized = str_replace('\\', '/', $name);
 
@@ -355,7 +363,6 @@ class upload
 			// entries from different folders apart. The name from the archive becomes the image name.
 			$extension = strtolower(pathinfo($base_name, PATHINFO_EXTENSION));
 			$disk_name = 'entry_' . $i . (preg_match('#^[a-z0-9]+$#', $extension) ? '.' . $extension : '');
-			$this->zip_entry_names[$disk_name] = $base_name;
 
 			$stream = $zip->getStream($name);
 			if ($stream === false)
@@ -365,6 +372,7 @@ class upload
 			$target = @fopen($tmp_dir . $disk_name, 'wb');
 			if ($target !== false)
 			{
+				$this->zip_entries[$disk_name] = array('name' => $base_name, 'position' => $this->position);
 				stream_copy_to_stream($stream, $target);
 				fclose($target);
 			}
@@ -382,8 +390,11 @@ class upload
 	 */
 	public function read_zip_folder($current_dir)
 	{
-		$handle = opendir($current_dir);
-		while ($file = readdir($handle))
+		// For quick uploads, allocate the remaining slots in archive order.
+		// The extracted file names were recorded in ZIP order, unlike readdir().
+		$files = ($this->request->is_ajax() && $this->zip_entries) ?
+			array_keys($this->zip_entries) : scandir($current_dir, SCANDIR_SORT_NONE);
+		foreach ($files as $file)
 		{
 			if ($file == '.' || $file == '..')
 			{
@@ -395,13 +406,14 @@ class upload
 			}
 			else if (in_array(utf8_substr(strtolower($file), utf8_strrpos($file, '.') + 1), self::get_allowed_types(false, true)))
 			{
+				$this->position = $this->zip_entries[$file]['position'] ?? ++$this->next_position;
 				if (!$this->file_limit || ($this->uploaded_files < $this->file_limit))
 				{
 					$file_info = array(
 						'type'	=> $this->tools->mimetype_by_filename($file),
 						'size'	=> filesize($current_dir . $file),
 						// Escaped like the name of a file sent through the upload form.
-						'realname' => utf8_htmlspecialchars(isset($this->zip_entry_names[$file]) ? $this->zip_entry_names[$file] : $file),
+						'realname' => utf8_htmlspecialchars($this->zip_entries[$file]['name'] ?? $file),
 					);
 					$this->file = $this->file_upload->handle_upload('files.types.local', $current_dir . $file, $file_info);
 					if ($this->file->error)
@@ -413,6 +425,7 @@ class upload
 					{
 						$this->uploaded_files++;
 						$this->images[] = (int) $image_id;
+						$this->image_positions[$image_id] = $this->position;
 					}
 					// A refused entry is not moved, so remove it here to let the folder go.
 					@unlink($current_dir . $file);
@@ -429,7 +442,6 @@ class upload
 				@unlink($current_dir . $file);
 			}
 		}
-		closedir($handle);
 		@rmdir($current_dir);
 	}
 
@@ -444,6 +456,8 @@ class upload
 	public function update_image($image_id, $needs_approval = false, $is_in_contest = false)
 	{
 		$this->file_count = (int) $this->array_id2row[$image_id];
+		// A publication error belongs to the entry that produced the draft.
+		$this->position = $this->image_positions[$image_id] ?? 0;
 		// In the second HTTP request only loaded_files reflects the pending batch.
 		if (max($this->uploaded_files, $this->loaded_files) > $this->file_limit)
 		{
@@ -811,7 +825,26 @@ class upload
 
 	public function new_error($error_msg)
 	{
+		$this->error_positions[] = $this->position;
 		$this->errors[] = $error_msg;
+	}
+
+	/** Merge ZIP results by entry, including failures discovered during publication. */
+	public function quick_results($photos)
+	{
+		$groups = array();
+		foreach ($this->errors as $index => $error)
+		{
+			$position = $this->zip_file ? $this->error_positions[$index] : 0;
+			$groups[$position][] = array('error' => $error);
+		}
+		foreach ($photos as $id => $photo)
+		{
+			$position = $this->zip_file ? $this->image_positions[$id] : 0;
+			$groups[$position][] = $photo;
+		}
+		ksort($groups, SORT_NUMERIC);
+		return $groups ? array_merge(...array_values($groups)) : array();
 	}
 
 	public function set_file_limit($num_files)

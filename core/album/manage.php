@@ -719,6 +719,12 @@ class manage
 				$errors = array($this->language->lang('FORM_INVALID'));
 			}
 		}
+		catch (\Throwable $e)
+		{
+			// Defer propagation until we know whether the ACP/UCP must stop
+			// the request with an unconfirmed transaction.
+			$failure = $e;
+		}
 		finally
 		{
 			// A thrown exception may leave the transaction open. Keep the original
@@ -742,9 +748,14 @@ class manage
 			if ($unconfirmed)
 			{
 				// The SQL connection itself may be unusable. Log independently of it.
-				error_log('Gallery rollback unconfirmed for album ' . (int) $album_id);
+				error_log('Gallery rollback unconfirmed for album ' . (int) $album_id .
+					(isset($failure) ? ' after ' . get_class($failure) : ''));
 				$errors = array('rollback' => $this->language->lang('ALBUM_ROLLBACK_UNCONFIRMED', (int) $album_id));
 			}
+		}
+		if (isset($failure) && !$unconfirmed)
+		{
+			throw $failure;
 		}
 		if ($errors)
 		{

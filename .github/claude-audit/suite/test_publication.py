@@ -12,7 +12,7 @@ import zipfile
 from lxml import html
 from PIL import Image
 
-from lab import Forum, fresh, install, jpeg, server
+from lab import Forum, fresh, install, jpeg, php, server
 from web import confirm
 
 
@@ -61,6 +61,9 @@ class PublicationTest(unittest.TestCase):
         f.config('num_uploads', 0)
         f.config('album_images', -1)
         f.purge()
+        page = f.visit(self.path)
+        limit = int(php(f.board, '-r', "echo ini_get('max_file_uploads');").stdout)
+        self.assertIn(f'var limit_fields = {limit};', page.text_content())
         self.assertEqual(f.upload(self.album, 'regular.jpg', jpeg()), (200, None))
         _, rows = f.upload(self.album, 'quick.jpg', jpeg(), quick=True)
         self.assertTrue(rows[0].get('url'))
@@ -76,6 +79,11 @@ class PublicationTest(unittest.TestCase):
                 self.check_totals(2)
         self.quota(3, 3)
         f.submit(edit, submit='Submit')
+        self.check_totals(3)
+        # Reusing a stale form leaves no drafts or guest name to display.
+        stale = f.submit(edit, submit='Submit')
+        self.assertEqual(f.status, 200)
+        self.assertFalse(stale.xpath('//input[@name="upload_ids[0]"]'))
         self.check_totals(3)
 
     def test_quota_retry_preserves_each_rotation_and_caption(self):
@@ -302,20 +310,46 @@ class PublicationTest(unittest.TestCase):
     def test_quick_zip_publishes_only_valid_entries_that_fit(self):
         f = self.f
         f.config('allow_zip', 1)
-        for limit, second in [(2, b''), (2, jpeg())]:
-            self.quota(limit, 5)
+        f.config('num_uploads', 4)
+        f.sql("""CREATE TRIGGER refused BEFORE UPDATE OF image_status ON g_gallery_images
+                 WHEN OLD.image_name='broken' BEGIN SELECT RAISE(ABORT, 'fixture'); END""")
+
+        def upload(parts):
             data = io.BytesIO()
             with zipfile.ZipFile(data, 'w') as archive:
-                archive.writestr('landscape.jpg', jpeg())
-                archive.writestr('portrait.jpg' if second else 'portrait<b>.jpg', second)
+                for name, content in parts:
+                    archive.writestr(name, content)
             _, rows = f.upload(self.album, 'images.zip', data.getvalue(), quick=True)
-            # The server reports errors first, independent of entry order.
-            self.assertEqual([bool(row.get('error')) for row in rows], [True, False])
-            self.assertTrue(rows[1].get('url'))
-            if not second:
-                self.assertIn('portrait&lt;b&gt;.jpg', rows[0]['error'])
             self.assertFalse(f.value('SELECT COUNT(*) FROM g_gallery_images WHERE image_status=3'))
-        self.check_totals(2)
+            return rows
+
+        # Interleave validation and publication failures. Neither directory order
+        # nor the time the error was discovered should change the response.
+        parts = [('z.jpg', jpeg()), ('broken.jpg', jpeg()), ('a.jpg', jpeg()),
+                 ('portrait<b>.jpg', b''), ('invalid:name.jpg', jpeg())]
+        for reverse in (False, True):
+            with self.subTest(reverse=reverse):
+                self.quota(10, 10)
+                rows = upload(parts[::-1] if reverse else parts)
+                if reverse:
+                    rows.reverse()
+                self.assertEqual([row.get('name') for row in rows], ['z', None, 'a', None, None])
+                self.assertTrue(rows[0].get('url') and rows[2].get('url'))
+                self.assertIn('SQL error', rows[1]['error'])
+                self.assertIn('portrait&lt;b&gt;.jpg', rows[3]['error'])
+                self.assertIn('invalid:name.jpg', rows[4]['error'])
+        self.check_totals(4)
+        self.quota(5, 10)
+        rows = upload([('first.jpg', jpeg()), ('later.jpg', jpeg()), ('last.jpg', jpeg())])
+        self.assertEqual([row.get('name') for row in rows], ['first', None])
+        self.assertIn('allowed to upload', rows[1]['error'])
+        self.check_totals(5)
+        self.quota(10, 10)
+        rows = upload([('one.jpg', b''), ('two.jpg', b'')])
+        self.assertEqual(len(rows), 1)
+        self.assertIn('one.jpg', rows[0]['error'])
+        self.assertIn('two.jpg', rows[0]['error'])
+        self.check_totals(5)
 
     def test_rejected_quick_update_leaves_no_pending_copy(self):
         f = self.f

@@ -134,6 +134,7 @@ $lang = array_merge($lang, array(
 
 	'FULL_EDITOR_GALLERY'					=> 'Editor completo',
 
+	'GALLERY_DELETE_FILES_REMAIN' => 'Le immagini sono state eliminate dalla galleria, ma non è stato possibile rimuovere alcuni file dal disco. Contatta l’amministratore del forum.',
 	'GALLERY_IMAGE'					=> 'Immagine',
 	'GALLERY_IMAGES'					=> 'Immagini',
 	'GALLERY_TOOLS'					=> 'Strumenti della galleria',
@@ -203,7 +204,6 @@ $lang = array_merge($lang, array(
 	'NOT_ALLOWED_FILE_TYPE'			=> 'Questo tipo di file non è permesso',
 	'NOT_RATED'						=> 'non valutata',
 
-	'GALLERY_DELETE_FILES_REMAIN' => 'Le immagini sono state eliminate dalla galleria, ma non è stato possibile rimuovere alcuni file dal disco. Contatta l’amministratore del forum.',
 	'NO_WRITE_ACCESS'				=> 'Manca la cartella di upload oppure il phpBB non ha permesso di scriverci.<br>Contatta l’amministratore!',
 
 	'ORDER'							=> 'Ordine',

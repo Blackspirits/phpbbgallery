@@ -150,6 +150,7 @@ $lang = array_merge($lang, array(
 
 	'FULL_EDITOR_GALLERY'					=> 'Éditeur complet',
 
+	'GALLERY_DELETE_FILES_REMAIN' => 'Les images ont été supprimées de la galerie, mais certains fichiers n’ont pas pu être supprimés du disque. Contactez l’administrateur du forum.',
 	'GALLERY_IMAGE'					=> 'Image',
 	'GALLERY_IMAGES'				=> 'Images',
 	'GALLERY_TOOLS'				=> 'Outils de la galerie',
@@ -219,7 +220,6 @@ $lang = array_merge($lang, array(
 	'NOT_ALLOWED_FILE_TYPE'			=> 'Ce type de fichier n’est pas autorisé.',
 	'NOT_RATED'						=> 'Aucune note',
 
-	'GALLERY_DELETE_FILES_REMAIN' => 'Les images ont été supprimées de la galerie, mais certains fichiers n’ont pas pu être supprimés du disque. Contactez l’administrateur du forum.',
 	'NO_WRITE_ACCESS'				=> 'Le répertoire de téléchargement est manquant ou phpBB n’a pas d’accès en écriture.<br>Merci de contacter l’administrateur du forum.',
 
 	'ORDER'							=> 'Trier par',

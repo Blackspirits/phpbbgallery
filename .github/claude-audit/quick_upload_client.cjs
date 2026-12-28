@@ -86,7 +86,7 @@ async function run(phpbb, gallery) {
             'Quota & limits. Help <here>',
             'No images found.'
         ]);
-        assert.match(errors[4], /Service Unavailable|error/i);
+        assert.equal(errors[4], 'Service Unavailable');
         assert.equal(errors[5], 'Photo <b>A</b>.jpg » Invalid');
         assert.equal(await rows.locator('.name a').count(), 4);
         console.log('Album and member quota notices displayed. Plain-text notices, empty result and failed XHR verified.');

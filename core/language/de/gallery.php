@@ -134,6 +134,7 @@ $lang = array_merge($lang, array(
 
 	'FULL_EDITOR_GALLERY' => 'Vollständiger Editor',
 
+	'GALLERY_DELETE_FILES_REMAIN' => 'Die Bilder wurden aus der Galerie gelöscht, aber einige Dateien konnten nicht vom Datenträger entfernt werden. Bitte kontaktiere die Administration.',
 	'GALLERY_IMAGE'  => 'Bild',
 	'GALLERY_IMAGES' => 'Bilder',
 	'GALLERY_TOOLS' => 'Galerie-Werkzeuge',
@@ -203,7 +204,6 @@ $lang = array_merge($lang, array(
 	'NOT_ALLOWED_FILE_TYPE' => 'Dieser Datei Typ ist nicht erlaubt',
 	'NOT_RATED'             => 'Nicht bewertet',
 
-	'GALLERY_DELETE_FILES_REMAIN' => 'Die Bilder wurden aus der Galerie gelöscht, aber einige Dateien konnten nicht vom Datenträger entfernt werden. Bitte kontaktiere die Administration.',
 	'NO_WRITE_ACCESS' => 'Das Upload-Verzeichnis fehlt oder PhpBB hat keinen Schreibzugriff darauf.<br>Bitte kontaktiere die Board-Administration!',
 
 	'ORDER'              => 'Reihenfolge',

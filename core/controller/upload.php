@@ -219,7 +219,8 @@ class upload
 			$image_names = array();
 			foreach ($process->images as $ID)
 			{
-				$image_names[] = $process->image_data[$ID]['image_name'];
+				// SQL may return the drafts in a different order from the upload.
+				$image_names[$process->array_id2row[$ID]] = $process->image_data[$ID]['image_name'];
 			}
 			$process->set_names($image_names);
 
@@ -232,14 +233,10 @@ class upload
 			{
 				$process->new_error($this->language->lang('NO_WRITE_ACCESS'));
 			}
-			$response = array();
-			foreach ($process->errors as $error)
-			{
-				$response[] = array('error' => $error);
-			}
+			$photos = array();
 			foreach ($saved as $ID)
 			{
-				$response[] = array(
+				$photos[$ID] = array(
 					'url' => $this->helper->route('phpbbgallery_core_image', array('image_id' => $ID)),
 					'thumbnail'	=> $this->helper->route('phpbbgallery_core_image_file_mini', array('image_id' => $ID)),
 					'name'	=> $process->image_data[$ID]['image_name'],
@@ -250,7 +247,7 @@ class upload
 				);
 			}
 			return new \Symfony\Component\HttpFoundation\JsonResponse(array(
-				'files'	=> $response
+				'files'	=> $process->quick_results($photos)
 			));
 
 		}
@@ -346,6 +343,9 @@ class upload
 
 			if ($mode == 'upload')
 			{
+				// The browser can submit only as many file inputs as PHP accepts.
+				// Keep the full allowance for images inside a single ZIP.
+				$input_limit = min($upload_files_limit, (int) $this->phpbb_container->get('php_ini')->getNumeric('max_file_uploads'));
 				$this->template->assign_vars(array(
 					'ERROR'					=> $error,
 					'S_MAX_FILESIZE'		=> get_formatted_filesize($this->gallery_config->get('max_filesize')),
@@ -356,10 +356,10 @@ class upload
 					'S_UPLOAD'				=> true,
 					'GALLERY_UPLOAD_USERNAME' => $username ?? '',
 					'S_ALLOW_ROTATE'		=> ($this->gallery_config->get('allow_rotate') && function_exists('imagerotate')),
-					'S_UPLOAD_LIMIT'		=> $upload_files_limit,
+					'S_UPLOAD_LIMIT'		=> $input_limit,
 					'S_COMMENTS_ENABLED'	=> $can_choose_comments,
 					'S_ALLOW_COMMENTS'		=> $default_comments,
-					'L_ALLOW_COMMENTS'		=> $this->language->lang('ALLOW_COMMENTS_ARY', $upload_files_limit),
+					'L_ALLOW_COMMENTS'		=> $this->language->lang('ALLOW_COMMENTS_ARY', $input_limit),
 				));
 
 				// The quick upload will work only for registered users!
@@ -488,7 +488,7 @@ class upload
 				'S_ALLOW_ROTATE'	=> $s_can_rotate,
 				'S_ALBUM_ACTION'		=>  $this->helper->route('phpbbgallery_core_album_upload', array('album_id' => $album_id)),
 				// The first step already validated and stored the guest name. phpBB sets S_USERNAME itself.
-				'GALLERY_UPLOAD_USERNAME' => reset($process->image_data)['image_username'],
+				'GALLERY_UPLOAD_USERNAME' => reset($process->image_data)['image_username'] ?? '',
 				'NUM_IMAGES'		=> $num_images,
 				'COLOUR_ROWSPAN'	=> ($s_can_rotate) ? $num_images * 3 : $num_images * 2,
 

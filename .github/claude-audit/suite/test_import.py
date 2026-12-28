@@ -332,13 +332,25 @@ class ImportTest(unittest.TestCase):
                 }
                 return \fwrite($fp, $data);
             }
+            function writing_checkpoint($fp) {
+                $info = stream_get_meta_data($fp);
+                return str_starts_with($info['mode'], 'x') && str_ends_with($info['uri'], '.json');
+            }
+            function fflush($fp) {
+                return \fflush($fp) && !(writing_checkpoint($fp) && fail_checkpoint('flush'));
+            }
+            function fclose($fp) {
+                $checkpoint = writing_checkpoint($fp);
+                return \fclose($fp) && !($checkpoint && fail_checkpoint('close'));
+            }
         """)
         fail = f.board / 'adm/checkpoint-failure'
         before = {path: path.read_bytes() for path in f.inbox.iterdir() if path.is_file()}
         owner = f.sql('SELECT personal_album_id FROM g_gallery_users WHERE user_id=2').fetchall()
         profile = f.sql('SELECT pf_gallery_palbum FROM g_profile_fields_data WHERE user_id=2').fetchall()
         count = f.value("SELECT config_value FROM g_config WHERE config_name='phpbb_gallery_num_pegas'")
-        for reason in ('open', 'short'):
+        failures = ('open', 'short', 'flush', 'close')
+        for reason in failures:
             with self.subTest(stage='initial', reason=reason):
                 fail.write_text(reason)
                 assert_failure(f.submit(import_form(f), **{'images[]': names, 'users_pega': '1', 'submit': 'Submit'}))
@@ -362,7 +374,7 @@ class ImportTest(unittest.TestCase):
             assert_failure(f.visit(link))
         before = {path: path.read_bytes() for path in f.inbox.iterdir() if path.is_file()}
         files = set(f.source.iterdir())
-        for reason in ('open', 'short'):
+        for reason in failures:
             with self.subTest(stage='next', reason=reason):
                 fail.write_text(reason)
                 assert_failure(f.visit(link))
