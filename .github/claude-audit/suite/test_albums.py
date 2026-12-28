@@ -1,11 +1,13 @@
 """Regression cases for album maintenance and contests on a disposable phpBB board."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import socket
 import tempfile
 import time
 import unittest
 from urllib.parse import urlsplit
 
-from lab import fresh, install, php
+from lab import denied_access, fresh, install, php
 from web import confirm, new_contest
 
 
@@ -249,9 +251,11 @@ class AlbumTests(unittest.TestCase):
             self.assertEqual(f.value(repaired, size), 250)
             resume = next_page(doc)
             # A changed cursor requires fresh confirmation.
-            invalid = f.visit(resume.replace('after=250', 'after=251'))
-            self.assertTrue(invalid.xpath('//input[@name="confirm"]'))
-            self.assertEqual(f.value(repaired, size), 250)
+            for bad in (resume.replace('after=250', 'after=251'), resume.replace('end=501', 'end=600'),
+                        resume.replace('hash=', 'hash=invalid')):
+                invalid = f.visit(bad)
+                self.assertTrue(invalid.xpath('//input[@name="confirm"]'))
+                self.assertEqual(f.value(repaired, size), 250)
             later, _ = f.photo(album, 'New')
             f.sql('UPDATE g_gallery_images SET filesize_upload=20 WHERE image_id=1')
             doc = f.visit(resume)
@@ -310,3 +314,141 @@ class AlbumTests(unittest.TestCase):
                 self.assertEqual(f.status, 200)
                 links = doc.xpath('//a[@class="forumtitle" and contains(@href,"gallery/users")]')
                 self.assertEqual([link.text_content() for link in links], ['Total personal galleries: 0'] if allowed else [])
+
+    def test_stats_repair_pauses_on_timeout_and_clears_sizes_of_missing_copies(self):
+        with fresh(self.template) as f:
+            # Inject a deadline in the disposable phpBB installation only.
+            functions = f.board / 'includes/functions.php'
+            source = functions.read_text()
+            marker = 'function still_on_time($extra_time = 15)\n{'
+            self.assertIn(marker, source)
+            functions.write_text(source.replace(marker, marker + """
+                if (is_file(__DIR__ . '/../pause-sizes')) { return false; }
+            """))
+            album = f.album()
+            first, path = f.photo(album, 'Missing')
+            path.unlink()
+            second, present = f.photo(album, 'Existing')
+            f.sql('UPDATE g_gallery_images SET filesize_upload=17,filesize_medium=18,filesize_cache=19')
+            query = 'SELECT filesize_upload,filesize_medium,filesize_cache FROM g_gallery_images WHERE image_id=?'
+            f.login(acp=True)
+            form = f.acp('core', 'overview').get_element_by_id('action_stats_form')
+            doc = f.submit(form, action_stats='Run')
+            stop = f.board / 'pause-sizes'
+            stop.touch()
+            doc = confirm(f, doc)
+            stop.unlink()
+            self.assertEqual(f.sql(query, first).fetchone(), (0, 0, 0))
+            self.assertEqual(f.sql(query, second).fetchone(), (17, 18, 19))
+            url = doc.xpath('//meta[@http-equiv="refresh"]/@content')[0].split('url=', 1)[1]
+            self.assertIn('after=1', url)
+            doc = f.visit('adm/index.php?' + urlsplit(url).query)
+            self.assertTrue(doc.xpath('//form[@id="action_stats_form"]'))
+            self.assertEqual(f.sql(query, second).fetchone(), (present.stat().st_size, 0, 0))
+
+    def test_concurrent_moderation_counts_only_the_request_that_changed_visibility(self):
+        with fresh(self.template) as f, socket.socket() as gate, ThreadPoolExecutor(max_workers=1) as pool:
+            gate.bind(('127.0.0.1', 0))
+            gate.listen()
+            gate.settimeout(15)
+            album = new_contest(f, int(time.time()) - 300000)
+            f.sql('UPDATE g_gallery_contests SET contest_marked=0')
+            photo, _ = f.photo(album, status=0)
+            f.sql('UPDATE g_gallery_images SET image_comments=3')
+            f.sql("INSERT OR REPLACE INTO g_gallery_users(user_id,user_permissions,user_images) VALUES(2,'',0)")
+            # Stop the first PHP process after reading the status, with its cursor closed.
+            driver = f.board / 'phpbb/db/driver/sqlite3.php'
+            source = driver.read_text()
+            marker = 'return @$query_id->finalize();'
+            self.assertEqual(source.count(marker), 1)
+            driver.write_text(source.replace(marker, """
+                $done = @$query_id->finalize();
+                if (!empty($GLOBALS['pause_moderator']) &&
+                    (str_contains($this->last_query_text, 'SELECT image_id, image_status') ||
+                     str_contains($this->last_query_text, 'SUM(image_comments)'))) {
+                    $socket = stream_socket_client('tcp://127.0.0.1:' . $GLOBALS['pause_moderator']);
+                    unset($GLOBALS['pause_moderator']);
+                    stream_set_timeout($socket, 15);
+                    fread($socket, 1);
+                    fclose($socket);
+                }
+                return $done;
+            """))
+
+            def moderate(action, pause=False):
+                result = php(f.board, '-r', """
+                    define('IN_PHPBB', true);
+                    $phpbb_root_path = './';
+                    $phpEx = 'php';
+                    require 'common.php';
+                    $user->data['user_id'] = 2;
+                    $image = $phpbb_container->get('phpbbgallery.core.image');
+                    $GLOBALS['pause_moderator'] = (int) $argv[4];
+                    $image->{$argv[1]}(array((int) $argv[2]), (int) $argv[3]);
+                    echo 'done';
+                """, action, str(photo), str(album), str(gate.getsockname()[1] if pause else 0), check=False)
+                self.assertTrue(result.stdout.endswith('done'), result.stdout[-800:])
+
+            for action, status in [('approve_images', 1), ('unapprove_images', 0), ('lock_images', 2)]:
+                with self.subTest(action=action):
+                    first = pool.submit(moderate, action, True)
+                    channel, _ = gate.accept()
+                    with channel:
+                        moderate(action)
+                        self.assertFalse(first.done())
+                    first.result()
+                    expected = int(status != 0)
+                    self.assertEqual(f.value('SELECT image_status FROM g_gallery_images'), status)
+                    self.assertEqual(f.value('SELECT contest_first FROM g_gallery_contests'), photo if status == 1 else 0)
+                    self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_log WHERE log_action=?', action.split('_')[0]), 1)
+                    self.assertEqual(int(setting(f, 'num_images')), expected)
+                    self.assertEqual(int(setting(f, 'num_comments')), expected * 3)
+                    self.assertEqual(f.value('SELECT user_images FROM g_gallery_users WHERE user_id=2'), expected)
+
+    def test_stats_repair_preserves_unavailable_directories(self):
+        with fresh(self.template) as f:
+            album = f.album()
+            f.photo(album)
+            f.sql('UPDATE g_gallery_images SET filesize_upload=17,filesize_medium=18,filesize_cache=19')
+            f.login(acp=True)
+            source = f.source
+            offline = source.with_name('offline')
+            source.rename(offline)
+            with denied_access(source.with_name('medium'), read=True):
+                form = f.acp('core', 'overview').get_element_by_id('action_stats_form')
+                confirm(f, f.submit(form, action_stats='Run'))
+                self.assertEqual(f.status, 200)
+                self.assertEqual(f.sql('SELECT filesize_upload,filesize_medium,filesize_cache FROM g_gallery_images').fetchone(),
+                                 (17, 18, 0))
+                self.assertFalse(source.exists())
+
+    def test_moderation_rollback_keeps_visibility_credits_and_logs_together(self):
+        with fresh(self.template) as f:
+            album = f.album()
+            photo, _ = f.photo(album, status=0)
+            f.sql('UPDATE g_gallery_images SET image_comments=3')
+            f.sql('DELETE FROM g_gallery_users WHERE user_id=2')
+            f.sql("""CREATE TRIGGER reject_member BEFORE INSERT ON g_gallery_users
+                     BEGIN SELECT RAISE(FAIL,'insert failed'); END""")
+            for nested in ('no', 'yes'):
+                if nested == 'yes':
+                    f.sql('DROP TRIGGER reject_member')
+                result = php(f.board, '-r', """
+                    define('IN_PHPBB', true);
+                    $phpbb_root_path = './';
+                    $phpEx = 'php';
+                    require 'common.php';
+                    $user->data['user_id'] = 2;
+                    if ($argv[3] === 'yes') { $db->sql_transaction('begin'); }
+                    $phpbb_container->get('phpbbgallery.core.image')->lock_images(array((int) $argv[1]), (int) $argv[2]);
+                    if ($argv[3] === 'yes') {
+                        if (!$db->get_transaction()) { exit('unexpected commit'); }
+                        $db->sql_transaction('rollback');
+                    }
+                    echo 'done';
+                """, str(photo), str(album), nested)
+                self.assertTrue(result.stdout.endswith('done'), result.stdout[-800:])
+                self.assertEqual(f.value('SELECT image_status FROM g_gallery_images'), 0)
+                self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_users WHERE user_id=2'), 0)
+                self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_log'), 0)
+                self.assertEqual((setting(f, 'num_images'), setting(f, 'num_comments')), ('0', '0'))

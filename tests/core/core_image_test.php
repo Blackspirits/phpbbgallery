@@ -195,19 +195,50 @@ class core_image_test extends core_base
 
 	public function test_deletion_counts_visible_photos_and_comments_per_author_once()
 	{
-		$this->gallery_config->set('num_images', 3);
-		$this->gallery_config->set('num_comments', 9);
+		$this->gallery_config->set('num_images', 4);
+		$this->gallery_config->set('num_comments', 11);
 		$this->db->sql_query('UPDATE phpbb_gallery_users SET user_images = 1');
+		$this->db->sql_query('UPDATE phpbb_gallery_users SET user_images = 3 WHERE user_id = 2');
 		$this->db->sql_query('UPDATE phpbb_gallery_images SET image_comments = 3 WHERE image_id = 1');
+		$this->db->sql_query('UPDATE phpbb_gallery_images SET image_comments = 2 WHERE image_id = 2');
 		$this->db->sql_query('UPDATE phpbb_gallery_images SET image_comments = 5, image_status = 2 WHERE image_id = 3');
-		$this->db->sql_query('UPDATE phpbb_gallery_images SET image_status = 3 WHERE image_id = 2');
+		$this->db->sql_query('UPDATE phpbb_gallery_images SET image_status = 3 WHERE image_id = 4');
 
-		$this->image->delete_images(array(1, 1, 2, 3), array(), false, true);
+		$this->image->delete_images(array(1, 1, 2, 3, 4), array(), false, true);
 		$this->assertEquals(1, $this->gallery_config->get('num_images'));
 		$this->assertEquals(1, $this->gallery_config->get('num_comments'));
-		$result = $this->db->sql_query('SELECT SUM(user_images) AS credits FROM phpbb_gallery_users');
-		$this->assertEquals(0, $this->db->sql_fetchfield('credits'));
+		$result = $this->db->sql_query('SELECT user_images FROM phpbb_gallery_users ORDER BY user_id');
+		$this->assertEquals(array(1, 0), array_column($this->db->sql_fetchrowset($result), 'user_images'));
 		$this->db->sql_freeresult($result);
+	}
+
+	public function test_decrement_does_not_create_settings_for_an_unloaded_author()
+	{
+		$this->gallery_user->set_user_id(53, false);
+		$this->assertNull($this->gallery_user->entry_exists);
+		$this->gallery_config->set('num_images', 1);
+		$this->gallery_config->set('num_comments', 1);
+		$this->image->delete_images(array(5), array(), false, true);
+		$result = $this->db->sql_query('SELECT user_id FROM phpbb_gallery_users WHERE user_id = 53');
+		$this->assertFalse($this->db->sql_fetchrow($result));
+		$this->db->sql_freeresult($result);
+		$this->assertEquals(0, $this->gallery_config->get('num_images'));
+	}
+
+	public function test_upgrade_recounts_comments_only_on_visible_images()
+	{
+		$this->db->sql_query('UPDATE phpbb_gallery_images SET image_status = 0, image_comments = 10');
+		$this->db->sql_query('UPDATE phpbb_gallery_images SET image_status = 1, image_comments = 3 WHERE image_id = 1');
+		$this->db->sql_query('UPDATE phpbb_gallery_images SET image_status = 2, image_comments = 2 WHERE image_id = 3');
+		$this->db->sql_query('UPDATE phpbb_gallery_images SET image_status = 3 WHERE image_id = 4');
+		$tools = new \phpbb\db\tools\factory();
+		$migration = new \phpbbgallery\core\migrations\recount_visible_images(
+			$this->config, $this->db, $tools->get($this->db), './', 'php', 'phpbb_'
+		);
+		$migration->recount();
+		$migration->recount();
+		$this->assertEquals(2, $this->gallery_config->get('num_images'));
+		$this->assertEquals(5, $this->gallery_config->get('num_comments'));
 	}
 
 	public function test_locking_a_visible_photo_does_not_remove_it_from_public_totals()
@@ -239,7 +270,7 @@ class core_image_test extends core_base
 			{
 				$users = $message['targets'];
 				sort($users);
-				return $users === array(2, 52) && (int) $message['album_id'] === 1;
+				return $users === array(2, 52) && (int) $message['album_id'] === 1 && (int) $message['last_image'] === 3;
 			}));
 		$this->image->delete_images(array(1, 2, 3), array(), false, true);
 	}
@@ -330,10 +361,6 @@ class core_image_test extends core_base
 
 	/**
 	 * TODO: Add test for generate_link
-	 */
-
-	/**
-	 * TODO: Add test for handle_counter
 	 */
 
 	/**

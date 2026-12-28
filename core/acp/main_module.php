@@ -130,7 +130,7 @@ class main_module
 					'U_CORE_DIR_STATE_ERROR'	=> 1,
 				));
 			}
-			if (!file_exists($phpbbgallery_core_file_medium))
+			if (!file_exists($phpbbgallery_core_file_medium) && !$this->has_stored_sizes($images_table, 'filesize_medium'))
 			{
 				mkdir($phpbbgallery_core_file_medium, 0755, true);
 				$template->assign_vars(array(
@@ -152,7 +152,7 @@ class main_module
 					'U_MEDIUM_DIR_STATE_ERROR'	=> 1,
 				));
 			}
-			if (!file_exists($phpbbgallery_core_file_mini))
+			if (!file_exists($phpbbgallery_core_file_mini) && !$this->has_stored_sizes($images_table, 'filesize_cache'))
 			{
 				mkdir($phpbbgallery_core_file_mini, 0755, true);
 				$template->assign_vars(array(
@@ -174,7 +174,7 @@ class main_module
 					'U_MINI_DIR_STATE_ERROR'	=> 1,
 				));
 			}
-			if (!file_exists($phpbbgallery_core_file_source))
+			if (!file_exists($phpbbgallery_core_file_source) && !$this->has_stored_sizes($images_table, 'filesize_upload'))
 			{
 				mkdir($phpbbgallery_core_file_source, 0755, true);
 				$template->assign_vars(array(
@@ -571,6 +571,17 @@ class main_module
 		));
 	}
 
+	/** Do not replace a potentially offline photo directory with an empty one. */
+	private function has_stored_sizes($images_table, $column)
+	{
+		global $db;
+
+		$result = $db->sql_query_limit('SELECT image_id FROM ' . $images_table . ' WHERE ' . $column . ' > 0', 1);
+		$has_files = (bool) $db->sql_fetchrow($result);
+		$db->sql_freeresult($result);
+		return $has_files;
+	}
+
 	/**
 	 * Repair even non-zero pre-resize sizes. Limit each request to one batch and
 	 * resume by ID so deletions during the scan cannot shift the next page.
@@ -594,7 +605,16 @@ class main_module
 			$changes = array();
 			foreach ($locations as $column => $location)
 			{
-				$bytes = @filesize($gallery_url->path($location) . $row['image_filename']);
+				$path = $gallery_url->path($location) . $row['image_filename'];
+				$bytes = @filesize($path);
+				if ($bytes === false && !file_exists($path))
+				{
+					$directory = dirname($path);
+					if (is_dir($directory) && is_readable($directory) && (DIRECTORY_SEPARATOR === '\\' || is_executable($directory)))
+					{
+						$bytes = 0;
+					}
+				}
 				if ($bytes !== false && $bytes !== (int) $row[$column])
 				{
 					$changes[$column] = $bytes;

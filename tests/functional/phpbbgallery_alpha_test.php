@@ -717,6 +717,9 @@ class phpbbgallery_alpha_test extends phpbbgallery_base
 		$this->add_lang_ext('phpbbgallery/core', 'gallery');
 		$this->add_lang('acp/permissions');
 
+		$crawler = self::request('GET', 'app.php/gallery');
+		$this->assertCount(0, $crawler->filter('a.forumtitle[href*="gallery/users"]'));
+
 		// Let us set for administration
 		$crawler = self::request('GET', 'adm/index.php?i=-phpbbgallery-core-acp-permissions_module&mode=manage&sid='  . $this->sid);
 		$this->assertContainsLang('PERMISSIONS_EXPLAIN', $crawler->text());

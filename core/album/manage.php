@@ -699,6 +699,40 @@ class manage
 	 */
 	public function delete_album($album_id, $action_images = 'delete', $action_subalbums = 'delete', $images_to_id = 0, $subalbums_to_id = 0)
 	{
+		// Defer irreversible file removal until the entire branch has committed.
+		$pending_files = array();
+		if ($this->db->get_transaction() || !$this->db->sql_transaction('begin'))
+		{
+			return array($this->language->lang('FORM_INVALID'));
+		}
+		try
+		{
+			$errors = $this->delete_album_tree($album_id, $action_images, $action_subalbums, $images_to_id, $subalbums_to_id, $pending_files);
+			if ($errors)
+			{
+				return $errors;
+			}
+			if (!$this->db->sql_transaction('commit'))
+			{
+				return array($this->language->lang('FORM_INVALID'));
+			}
+		}
+		finally
+		{
+			if ($this->db->get_transaction())
+			{
+				$this->db->sql_transaction('rollback');
+			}
+		}
+		if ($pending_files)
+		{
+			$this->gallery_image->delete_files($pending_files);
+		}
+		return array();
+	}
+
+	private function delete_album_tree($album_id, $action_images, $action_subalbums, $images_to_id, $subalbums_to_id, &$pending_files)
+	{
 		$album_data = $this->gallery_album->get_info($album_id);
 		$errors = array();
 		$log_action_images = $log_action_albums = $images_to_name = $subalbums_to_name = '';
@@ -750,7 +784,7 @@ class manage
 		else
 		{
 			$log_action_images = ($action_images == 'delete') ? 'IMAGES' : '';
-			$errors = $this->delete_album_content($album_id, $action_images === 'delete');
+			$errors = $this->delete_album_content($album_id, $action_images === 'delete', $pending_files);
 		}
 		if (sizeof($errors))
 		{
@@ -765,12 +799,11 @@ class manage
 			foreach ($rows as $row)
 			{
 				$album_ids[] = $row['album_id'];
-				$errors = array_merge($errors, $this->delete_album_content($row['album_id']));
-			}
-
-			if (sizeof($errors))
-			{
-				return $errors;
+				$errors = $this->delete_album_content($row['album_id'], true, $pending_files);
+				if ($errors)
+				{
+					return $errors;
+				}
 			}
 		}
 		else if ($action_subalbums == 'move')
@@ -787,7 +820,11 @@ class manage
 
 			foreach ($children as $child)
 			{
-				$this->move_album($child['album_id'], $subalbums_to_id);
+				$errors = $this->move_album($child['album_id'], $subalbums_to_id);
+				if ($errors)
+				{
+					return $errors;
+				}
 			}
 
 			// Moving a branch changes the source album's position.
@@ -951,9 +988,10 @@ class manage
 	 * Deletes all images, comments, rates, image-files, etc.
 	 * @param $album_id
 	 * @param bool $allow_image_deletion Whether the form authorised deleting photos
+	 * @param array|null $pending_files Collect files for removal after the enclosing album transaction
 	 * @return array
 	 */
-	public function delete_album_content($album_id, $allow_image_deletion = true)
+	public function delete_album_content($album_id, $allow_image_deletion = true, &$pending_files = null)
 	{
 		$album_id = (int) $album_id;
 
@@ -985,7 +1023,11 @@ class manage
 			$this->db->sql_query($sql);
 			$this->gallery_notification->delete_images($deleted_images);
 			$this->gallery_report->delete_images($deleted_images);
-			$this->gallery_image->delete_images($deleted_images, $filenames);
+			$this->gallery_image->delete_images($deleted_images, $filenames, true, is_array($pending_files));
+			if (is_array($pending_files))
+			{
+				$pending_files += $filenames;
+			}
 		}
 
 		$this->delete_album_metadata($album_id);

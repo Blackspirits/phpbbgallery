@@ -58,6 +58,14 @@ class core_rating_test extends core_base
 			'phpbb_gallery_albums'
 		);
 
+		// Record every formatting argument, including the rating and the vote count.
+		$this->language = $this->getMockBuilder('\phpbb\language\language')
+			->disableOriginalConstructor()
+			->getMock();
+		$this->language->method('lang')->willReturnCallback(function ()
+		{
+			return func_get_args();
+		});
 		$this->gallery_rating = new \phpbbgallery\core\rating(
 			$this->db,
 			$this->template,
@@ -88,12 +96,14 @@ class core_rating_test extends core_base
 	 */
 	public function test_get_image_rating()
 	{
-		$this->gallery_rating->loader(1, array('image_contest' => 1));
-		$this->assertSame('CONTEST_RATING_HIDDEN', $this->gallery_rating->get_image_rating(false, false));
+		$this->user->expects($this->once())->method('format_date')->with(1700003600, false, true)->willReturn('end');
+		$this->gallery_rating->loader(1, array('image_contest' => 1), array('contest_start' => 1700000000, 'contest_end' => 3600));
+		$this->assertSame(array('CONTEST_RATING_HIDDEN'), $this->gallery_rating->get_image_rating(false, false));
+		$this->assertSame(array('CONTEST_RESULT_HIDDEN', 'end'), $this->gallery_rating->get_image_rating());
 
 		$this->gallery_rating->loader(1, array('image_contest' => 0, 'image_rate_avg' => 750, 'image_rates' => 2));
-		$this->assertSame('RATING_STRINGS', $this->gallery_rating->get_image_rating());
-		$this->assertSame('RATING_STRINGS_USER', $this->gallery_rating->get_image_rating(8));
+		$this->assertSame(array('RATING_STRINGS', 2, 7.5), $this->gallery_rating->get_image_rating());
+		$this->assertSame(array('RATING_STRINGS_USER', 2, 7.5, 8), $this->gallery_rating->get_image_rating(8));
 	}
 
 	/*

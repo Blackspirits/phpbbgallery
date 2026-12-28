@@ -253,6 +253,11 @@ class user
 	 */
 	public function update_images($num)
 	{
+		// Deleting a photo must not create Gallery settings for its author.
+		if ($num < 0)
+		{
+			$this->force_load();
+		}
 		$suc = false;
 		if ($this->entry_exists || is_null($this->entry_exists))
 		{
@@ -263,9 +268,9 @@ class user
 			}
 		}
 
-		if ($suc === false)
+		if ($suc === false && $num > 0)
 		{
-			$suc = $this->insert(array('user_images' => max(0, $num)));
+			$suc = $this->insert(array('user_images' => $num));
 		}
 
 		return $suc;
