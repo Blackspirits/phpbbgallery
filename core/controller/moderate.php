@@ -313,15 +313,15 @@ class moderate
 				{
 					foreach ($image_groups as $source_album_id => $delete_array)
 					{
-						// Let's load info for images, so we can
-						$filenames = $this->image->get_filenames($delete_array);
-						// Let's log the action
-						foreach ($filenames as $name)
+						if (!$this->moderate->delete_images($delete_array, array(), $source_album_id, $removed, true))
+						{
+							trigger_error('NO_WRITE_ACCESS');
+						}
+						foreach ($removed as $name)
 						{
 							$this->gallery_log->add_log('moderator', 'disapprove', $source_album_id, 0, array('LOG_GALLERY_DISAPPROVED', $name));
 						}
-						$this->moderate->delete_images($delete_array, array(), $source_album_id);
-						$count = $count + count($delete_array);
+						$count += count($removed);
 					}
 					$message = $this->language->lang('WAITING_DISAPPROVED_IMAGE', $count);
 					$this->url->meta_refresh(3, $back_link);
@@ -560,9 +560,9 @@ class moderate
 					break;
 
 					case 'unapprove':
-						$this->image->unapprove_images($actions_array, $album_id);
+						$changed = $this->image->unapprove_images($actions_array, $album_id);
 						$this->album->update_info($album_id);
-						$message = $this->language->lang('WAITING_UNAPPROVED_IMAGE', count($actions_array));
+						$message = $this->language->lang('WAITING_UNAPPROVED_IMAGE', $changed);
 					break;
 
 					case 'lock':
@@ -576,9 +576,11 @@ class moderate
 					break;
 
 					case 'delete':
-						$this->moderate->delete_images($actions_array, array(), $album_id);
-						$this->album->update_info($album_id);
-						$message = $this->language->lang('DELETED_IMAGES', count($actions_array));
+						if (!$this->moderate->delete_images($actions_array, array(), $album_id, $removed))
+						{
+							trigger_error('NO_WRITE_ACCESS');
+						}
+						$message = $this->language->lang('DELETED_IMAGES', count($removed));
 					break;
 
 					case 'move':

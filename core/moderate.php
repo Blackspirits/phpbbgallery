@@ -402,12 +402,14 @@ class moderate
 		));
 	}
 
-	public function delete_images($images, $files, $album_id)
+	/** Return the actual removals by ID for moderation logs and confirmation messages. */
+	public function delete_images($images, $files, $album_id, &$removed = null, $pending_only = false)
 	{
+		$removed = array();
 		$images = $this->image->get_image_ids_by_album($images, $album_id);
 		if (empty($images))
 		{
-			return;
+			return true;
 		}
 		$files = array_intersect_key($files, array_flip($images));
 
@@ -424,6 +426,6 @@ class moderate
 				}
 				$service->delete_images($deleted);
 			}
-		});
+		}, $removed, $pending_only);
 	}
 }

@@ -324,6 +324,67 @@ $images = array(
 ?>""" % (album, entries)
         return link, progress, errors, legacy
 
+    def interrupt_legacy_log_cleanup(self):
+        f = self.f
+        names = [f'old{i}.jpg' for i in range(11)]
+        link, progress, errors, legacy = self.legacy_batch(names)
+        progress.write_text(legacy)
+        errors.write_text('Earlier warning')
+        module = f.board / 'ext/phpbbgallery/acpimport/acp/main_module.php'
+        source = module.read_text()
+        # Stop just after the old progress file disappears, before deleting its log.
+        module.write_text(source + r"""
+            function unlink($path) {
+                $ok = \unlink($path);
+                if ($ok && basename($path) === '%s') {
+                    exit('Checkpoint removed');
+                }
+                return $ok;
+            }
+        """ % progress.name)
+        with server(f.board, debug=True) as (base, logs):
+            other = Forum(f.board, base, logs)
+            self.addCleanup(other.db.close)
+            for cookie in f.cookies.cookiejar:
+                other.cookies.cookiejar.set_cookie(cookie)
+            self.assertIn(b'Checkpoint removed', other.request(link).read()[:100])
+        module.write_text(source)
+        self.assertFalse(progress.exists())
+        self.assertTrue(errors.exists())
+        self.counts(10)
+        return link, errors
+
+    def test_receipt_removes_only_the_interrupted_legacy_log(self):
+        f = self.f
+        link, errors = self.interrupt_legacy_log_cleanup()
+        resumed = redirect(f.visit(link))
+        self.assertFalse(errors.exists())
+        self.counts(10)
+        self.assertIn('Earlier warning', f.visit(resumed).text_content())
+        self.counts(11)
+        self.assertEqual(f.value("SELECT COUNT(*) FROM g_config_text WHERE config_name LIKE 'phpbbgallery_import_%'"), 0)
+
+    def test_receipt_preserves_a_replaced_legacy_log(self):
+        f = self.f
+        link, errors = self.interrupt_legacy_log_cleanup()
+        errors.write_text('New log')
+        resumed = redirect(f.visit(link))
+        self.assertEqual(errors.read_text(), 'New log')
+        self.assertIn('Earlier warning', f.visit(resumed).text_content())
+        self.counts(11)
+
+    def test_receipt_leaves_a_link_to_the_legacy_log_untouched(self):
+        f = self.f
+        link, errors = self.interrupt_legacy_log_cleanup()
+        original = f.board / 'kept-log'
+        errors.rename(original)
+        errors.symlink_to(original)
+        resumed = redirect(f.visit(link))
+        self.assertTrue(errors.is_symlink())
+        self.assertEqual(original.read_text(), 'Earlier warning')
+        self.assertIn('Earlier warning', f.visit(resumed).text_content())
+        self.counts(11)
+
     def test_legacy_copy_error_after_mime_mismatch_reports_only_confirmed_imports(self):
         # The 3.4.3 writer could log both messages for one file, or the copy
         # could have failed on another file. Its random target provides no ID.

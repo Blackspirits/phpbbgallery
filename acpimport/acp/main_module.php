@@ -199,10 +199,11 @@ class main_module
 		$path = $directory . $token . '.json';
 		$valid = preg_match('/^[a-f0-9]{32}$/D', $token);
 		$legacy = $valid && !is_file($path) && !empty($phpEx) && is_file($directory . $token . '.' . $phpEx);
+		$log = $directory . $token . '_errors.' . $phpEx;
+		$log_digest = false;
 		if ($legacy)
 		{
 			$path = $directory . $token . '.' . $phpEx;
-			$log = $directory . $token . '_errors.' . $phpEx;
 		}
 		// A valid token with no file may still have a receipt if the previous
 		// request stopped between removing the checkpoint and deleting its receipt.
@@ -234,6 +235,14 @@ class main_module
 			if ($contents !== '')
 			{
 				$files = $this->import_files();
+				if ($legacy && !is_link($log) && is_file($log))
+				{
+					$log_digest = @hash_file('sha256', $log);
+					if ($log_digest === false)
+					{
+						trigger_error($user->lang('IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
+					}
+				}
 				$batch = $legacy ? legacy_import::read($contents, $token, $log, $files, $ambiguous) : json_decode($contents, true);
 				if (!empty($ambiguous))
 				{
@@ -255,7 +264,7 @@ class main_module
 
 			if (!$row || $pending)
 			{
-				$receipt = $this->import_group($receipt_key, $batch, $keys, $files, $pending ? $match[1] : '', $fp);
+				$receipt = $this->import_group($receipt_key, $batch, $keys, $files, $pending ? $match[1] : '', $fp, $log_digest);
 				if ($receipt === null)
 				{
 					trigger_error($user->lang('IMPORT_CHECK_STATUS') . adm_back_link($this->u_action), E_USER_WARNING);
@@ -304,9 +313,16 @@ class main_module
 		// retain the receipt so even a readable checkpoint cannot repeat this group.
 		if (($fp !== null && @unlink($path)) || $invalidated)
 		{
-			if ($legacy && !is_link($log))
+			// A retry may have only the receipt. Never remove a replacement or a link.
+			$log_digest = $receipt['legacy_log_digest'] ?? $log_digest;
+			if ($log_digest !== false && !is_link($log) && is_file($log))
 			{
-				@unlink($log);
+				$current = @hash_file('sha256', $log);
+				if ($current === false || ($current === $log_digest && !@unlink($log) && is_file($log)))
+				{
+					// Preserve the receipt for another cleanup attempt without replaying the import.
+					trigger_error($user->lang('IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
+				}
 			}
 			$sql = 'DELETE FROM ' . CONFIG_TEXT_TABLE . "
 				WHERE config_name = '$receipt_key'";
@@ -340,7 +356,7 @@ class main_module
 		return $key;
 	}
 
-	private function import_group($receipt_key, $batch, $keys, $files, $previous, $fp)
+	private function import_group($receipt_key, $batch, $keys, $files, $previous, $fp, $log_digest)
 	{
 		global $db, $table_prefix, $user;
 
@@ -407,6 +423,10 @@ class main_module
 				'remaining'		=> count($batch['images']),
 				'errors'		=> $next ? array() : $batch['errors'],
 			);
+			if ($log_digest !== false)
+			{
+				$receipt['legacy_log_digest'] = $log_digest;
+			}
 			if ($next === false)
 			{
 				return false;

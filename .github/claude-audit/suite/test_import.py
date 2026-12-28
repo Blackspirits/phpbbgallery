@@ -111,11 +111,13 @@ class ImportTest(unittest.TestCase):
         image(original, fmt='PNG')
         data = original.read_bytes()
         before = set(f.source.iterdir())
+        inbox = set(f.inbox.iterdir())
         link, _ = queue(f, import_form(f), [original.name])
         self.assertTrue(link)
         doc = f.visit(link)
         self.assertIn(original.name, doc.text_content())
         self.assertEqual(original.read_bytes(), data)
+        self.assertEqual(set(f.inbox.iterdir()), inbox)
         self.assertEqual(set(f.source.iterdir()), before)
         self.assert_counts(0)
 

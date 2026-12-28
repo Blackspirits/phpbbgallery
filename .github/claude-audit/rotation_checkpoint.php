@@ -36,6 +36,39 @@ if (!extension_loaded('gd'))
 	echo "No GD in this PHP image. Rotation requires GD.\n";
 	exit;
 }
+// The NTFS fixture also denies the creation of the temporary edit file.
+if (isset($argv[1]) && $argv[1] === 'denied')
+{
+	$path = $argv[2];
+	$original = file_get_contents($path);
+	$before = scandir(dirname($path));
+	$tools = new rotation_fixture();
+	$tools->prepare($path);
+	// The operation must stop before the transaction or any preview invalidation.
+	$tools->gallery_config = new class
+	{
+		public function get($key)
+		{
+			return $key === 'jpg_quality' ? 90 : 65536;
+		}
+	};
+	$db = new class
+	{
+		public function get_transaction()
+		{
+			return false;
+		}
+	};
+	$result = $tools->save_rotation($db, '', 1, basename($path), array(), $error);
+	if ($result !== false || $error !== 'NO_WRITE_ACCESS' ||
+		file_get_contents($path) !== $original || scandir(dirname($path)) !== $before)
+	{
+		throw new RuntimeException('Editing a photo in a protected folder changed its contents');
+	}
+	echo "Denied rotation leaves the original unchanged.\n";
+	exit;
+}
+
 $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'GalleryTest-' . bin2hex(random_bytes(8));
 if (!mkdir($dir))
 {

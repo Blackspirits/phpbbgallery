@@ -7,7 +7,7 @@ import time
 import unittest
 from urllib.parse import urlsplit
 
-from lab import denied_access, fresh, install, php
+from lab import denied_access, Forum, fresh, install, php, server
 from web import confirm, new_contest
 
 
@@ -356,24 +356,23 @@ class AlbumTests(unittest.TestCase):
             photo, _ = f.photo(album, status=0)
             f.sql('UPDATE g_gallery_images SET image_comments=3')
             f.sql("INSERT OR REPLACE INTO g_gallery_users(user_id,user_permissions,user_images) VALUES(2,'',0)")
-            # Stop the first PHP process after reading the status, with its cursor closed.
+            f.config('album_images', 1)
+            f.purge()
+            # One request wins the last slot while the other is waiting to
+            # begin its transaction. The loser must report zero, not quota.
             driver = f.board / 'phpbb/db/driver/sqlite3.php'
             source = driver.read_text()
-            marker = 'return @$query_id->finalize();'
+            marker = "return $this->dbo->exec('BEGIN IMMEDIATE');"
             self.assertEqual(source.count(marker), 1)
             driver.write_text(source.replace(marker, """
-                $done = @$query_id->finalize();
-                if (!empty($GLOBALS['pause_moderator']) &&
-                    (str_contains($this->last_query_text, 'SELECT image_id, image_status') ||
-                     str_contains($this->last_query_text, 'SUM(image_comments)'))) {
+                if (!empty($GLOBALS['pause_moderator'])) {
                     $socket = stream_socket_client('tcp://127.0.0.1:' . $GLOBALS['pause_moderator']);
                     unset($GLOBALS['pause_moderator']);
                     stream_set_timeout($socket, 15);
                     fread($socket, 1);
                     fclose($socket);
                 }
-                return $done;
-            """))
+            """ + marker))
 
             def moderate(action, pause=False):
                 result = php(f.board, '-r', """
@@ -384,19 +383,18 @@ class AlbumTests(unittest.TestCase):
                     $user->data['user_id'] = 2;
                     $image = $phpbb_container->get('phpbbgallery.core.image');
                     $GLOBALS['pause_moderator'] = (int) $argv[4];
-                    $image->{$argv[1]}(array((int) $argv[2]), (int) $argv[3]);
-                    echo 'done';
+                    echo json_encode($image->{$argv[1]}(array((int) $argv[2]), (int) $argv[3]));
                 """, action, str(photo), str(album), str(gate.getsockname()[1] if pause else 0), check=False)
-                self.assertTrue(result.stdout.endswith('done'), result.stdout[-800:])
+                return result.stdout.strip()
 
             for action, status in [('approve_images', 1), ('unapprove_images', 0), ('lock_images', 2)]:
                 with self.subTest(action=action):
                     first = pool.submit(moderate, action, True)
                     channel, _ = gate.accept()
                     with channel:
-                        moderate(action)
+                        self.assertEqual(moderate(action), '1')
                         self.assertFalse(first.done())
-                    first.result()
+                    self.assertEqual(first.result(), '0')
                     expected = int(status != 0)
                     self.assertEqual(f.value('SELECT image_status FROM g_gallery_images'), status)
                     self.assertEqual(f.value('SELECT contest_first FROM g_gallery_contests'), photo if status == 1 else 0)
@@ -532,3 +530,146 @@ class AlbumTests(unittest.TestCase):
                 self.assertFalse(first.done())
             first.result()
             check(1)
+
+    def test_two_confirmed_disapprovals_log_and_report_one_deletion(self):
+        with fresh(self.template) as f, socket.socket() as gate, ThreadPoolExecutor(max_workers=1) as pool:
+            gate.bind(('127.0.0.1', 0))
+            gate.listen()
+            gate.settimeout(15)
+            album = f.album()
+            f.role(album)
+            f.sql('UPDATE g_gallery_roles SET m_status=1,m_delete=1')
+            photo, path = f.photo(album, 'Target', status=0)
+            f.login()
+            # Pause the first confirmed request before the transactional removal.
+            driver = f.board / 'phpbb/db/driver/sqlite3.php'
+            source = driver.read_text()
+            marker = 'return @$query_id->finalize();'
+            self.assertEqual(source.count(marker), 1)
+            driver.write_text(source.replace(marker, """
+                $done = @$query_id->finalize();
+                if (str_contains($this->last_query_text, 'image_filename, image_status, image_user_id, image_comments') &&
+                    is_file('pause-deletion')) {
+                    $socket = stream_socket_client('tcp://127.0.0.1:' . file_get_contents('pause-deletion'));
+                    unlink('pause-deletion');
+                    stream_set_timeout($socket, 15);
+                    fread($socket, 1);
+                    fclose($socket);
+                }
+                return $done;
+            """))
+
+            def reject(browser):
+                doc = browser.visit(f'app.php/gallery/moderate/album/{album}/approve',
+                                    {f'approval[{album}][]': photo, 'action[disapprove]': '1'})
+                return confirm(browser, doc).text_content()
+
+            with server(f.board) as (base, logs):
+                other = Forum(f.board, base, logs)
+                self.addCleanup(other.db.close)
+                for cookie in f.cookies.cookiejar:
+                    other.cookies.cookiejar.set_cookie(cookie)
+                (f.board / 'pause-deletion').write_text(str(gate.getsockname()[1]))
+                first = pool.submit(reject, other)
+                channel, _ = gate.accept()
+                with channel:
+                    self.assertIn('1 image disapproved', reject(f))
+                    self.assertFalse(first.done())
+                late = first.result()
+            self.assertFalse(path.exists())
+            self.assertEqual(f.value("SELECT COUNT(*) FROM g_gallery_log WHERE log_action='disapprove'"), 1)
+            self.assertIn('No images disapproved', late)
+
+    def test_album_rollback_retracts_disapproval_notification(self):
+        with fresh(self.template) as f:
+            album = f.album()
+            photo, path = f.photo(album, 'Pending', status=0)
+            result = php(f.board, '-r', """
+                define('IN_PHPBB', true);
+                $phpbb_root_path = './';
+                $phpEx = 'php';
+                require 'common.php';
+                $user->session_begin();
+                $auth->acl($user->data);
+                $user->setup();
+                $type = $phpbb_container->get('phpbbgallery.core.notification.image_not_approved');
+                if ($type->get_email_template() !== false) { exit('unexpected mail template'); }
+                $db->sql_transaction('begin');
+                $deferred = [];
+                $errors = $phpbb_container->get('phpbbgallery.core.album.manage')->delete_album_content(
+                    (int) $argv[1], true, $deferred);
+                if ($errors || !$db->get_transaction() || !$deferred) { exit('unexpected result'); }
+                $result = $db->sql_query("SELECT COUNT(*) AS notices FROM g_notifications n
+                    JOIN g_notification_types t ON t.notification_type_id=n.notification_type_id
+                    WHERE notification_type_name='phpbbgallery.core.notification.image_not_approved'
+                    AND item_id = " . (int) $argv[2]);
+                echo $db->sql_fetchfield('notices');
+                $db->sql_freeresult($result);
+                $db->sql_transaction('rollback');
+            """, str(album), str(photo))
+            self.assertEqual(result.stdout.strip(), '1')
+            self.assertEqual(f.value('SELECT COUNT(*) FROM g_notifications WHERE item_id=?', photo), 0)
+            self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images WHERE image_id=?', photo), 1)
+            self.assertTrue(path.exists())
+
+    def test_overview_counts_only_changes_and_reports_file_removal_errors(self):
+        with fresh(self.template) as f:
+            album = f.album()
+            f.role(album)
+            f.sql('UPDATE g_gallery_roles SET m_status=1,m_delete=1')
+            first, target = f.photo(album, 'Target')
+            second, keep = f.photo(album, 'Keep')
+            f.config('num_images', 2)
+            f.login()
+            f.sql("INSERT OR REPLACE INTO g_gallery_users(user_id,user_permissions,user_images) VALUES(2,'',2)")
+
+            def perform(action, ids):
+                doc = f.visit(f'app.php/gallery/moderate/album/{album}/overview',
+                              {'action[]': ids, 'select_action': action})
+                form = next(x for x in doc.forms if x.xpath('.//input[@name="confirm"]'))
+                value = form.xpath('.//input[@name="confirm"]/@value')[0]
+                return f.submit(form, **{'action[]': ids, 'confirm': value}).text_content()
+
+            self.assertIn('1 image locked', perform('lock', [first]))
+            self.assertIn('No images locked', perform('lock', [first]))
+            self.assertEqual(f.value("SELECT COUNT(*) FROM g_gallery_log WHERE log_action='lock'"), 1)
+            f.sql(f"""CREATE TRIGGER skip_busy_photo BEFORE DELETE ON g_gallery_images
+                      WHEN OLD.image_id={second} BEGIN SELECT RAISE(IGNORE); END""")
+            self.assertIn('1 image deleted', perform('delete', [first, second]))
+            self.assertFalse(target.exists())
+            self.assertTrue(keep.exists())
+            self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 1)
+            self.assertEqual(f.value('SELECT album_images FROM g_gallery_albums'), 1)
+            self.assertEqual(f.value('SELECT user_images FROM g_gallery_users WHERE user_id=2'), 1)
+            self.assertIn('No images deleted', perform('delete', [second]))
+            f.sql('DROP TRIGGER skip_busy_photo')
+            with denied_access(f.source):
+                error = perform('delete', [second])
+            self.assertIn('no write access', error)
+            self.assertNotIn('1 image deleted', error)
+            self.assertTrue(keep.exists())
+            self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images WHERE image_id=?', second), 1)
+            self.assertEqual(f.value('SELECT album_images FROM g_gallery_albums'), 1)
+            self.assertEqual(int(setting(f, 'num_images')), 1)
+
+    def test_denied_or_outdated_disapproval_keeps_the_photo_and_log_intact(self):
+        with fresh(self.template) as f:
+            album = f.album()
+            f.role(album)
+            f.sql('UPDATE g_gallery_roles SET m_status=1')
+            photo, path = f.photo(album, 'Pending', status=0)
+            f.login()
+            route = f'app.php/gallery/moderate/album/{album}/approve'
+            selection = {f'approval[{album}][]': photo, 'action[disapprove]': '1'}
+            with denied_access(f.source):
+                error = confirm(f, f.visit(route, selection))
+            self.assertIn('no write access', error.text_content())
+            self.assertEqual(f.value('SELECT image_status FROM g_gallery_images WHERE image_id=?', photo), 0)
+            pending = f.visit(route, selection)
+            # Another moderator approved the photo while the confirmation was open.
+            f.sql('UPDATE g_gallery_images SET image_status=1 WHERE image_id=?', photo)
+            doc = confirm(f, pending)
+            self.assertIn('No images disapproved', doc.text_content())
+            self.assertEqual(f.value("SELECT COUNT(*) FROM g_gallery_log WHERE log_action='disapprove'"), 0)
+            self.assertEqual(f.value('SELECT image_status FROM g_gallery_images WHERE image_id=?', photo), 1)
+            self.assertTrue(path.exists())

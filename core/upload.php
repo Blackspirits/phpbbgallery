@@ -599,7 +599,7 @@ class upload
 				if (!$this->tools->resized)
 				{
 					$this->file->remove();
-					$this->new_error($this->language->lang('INVALID_IMAGE'));
+					$this->new_error($this->language->lang('UPLOAD_ERROR', $this->file->get('uploadname'), $this->language->lang('INVALID_IMAGE')));
 					return false;
 				}
 			}
@@ -664,10 +664,21 @@ class upload
 	 * Insert the file into the database
 	 *
 	 * @param $additional_sql_ary
-	 * @return int
+	 * @return int|false
 	 */
 	public function file_to_database($additional_sql_ary)
 	{
+		// The staged upload may have changed since validation or resizing.
+		$path = $this->file->get('destination_file');
+		clearstatcache(true, $path);
+		$size = @filesize($path);
+		if (!$size || !is_file($path))
+		{
+			$this->file->remove();
+			$this->new_error($this->language->lang('UPLOAD_ERROR', $this->file->get('uploadname'), $this->language->lang('INVALID_IMAGE')));
+			return false;
+		}
+
 		// The upload name arrives escaped already.
 		$image_name = utf8_encode_ucr(utf8_substr($this->file->get('uploadname'), 0, utf8_strrpos($this->file->get('uploadname'), '.')));
 
@@ -675,7 +686,7 @@ class upload
 			'image_name'			=> $image_name,
 			'image_name_clean'		=> utf8_clean_string($image_name),
 			'image_filename' 		=> $this->file->get('realname'),
-			'filesize_upload'		=> filesize($this->file->get('destination_file')),
+			'filesize_upload'		=> $size,
 			'image_time'			=> time() + $this->file_count,
 
 			'image_user_id'			=> $this->user->data['user_id'],

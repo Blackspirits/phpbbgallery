@@ -25,9 +25,14 @@ try {
     Set-CleanupDenial $source 'ReadData'
     Test-CleanupMove 'read'
     Set-Acl -LiteralPath $source -AclObject $original
+    $photo = Join-Path $folder.FullName 'edit.png'
+    php -r '$photo = imagecreatetruecolor(60,40); if (!imagepng($photo, $argv[1])) exit(1);' $photo
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create an image for the rotation test' }
     Set-CleanupDenial $source 'Delete'
     Set-CleanupDenial $folder.FullName 'DeleteSubdirectoriesAndFiles,CreateFiles'
     Test-CleanupMove 'remove'
+    php "$PSScriptRoot/rotation_checkpoint.php" denied $photo
+    if ($LASTEXITCODE -ne 0) { throw 'Editing a photo in a protected directory failed the NTFS test' }
 }
 finally {
     Set-Acl -LiteralPath $folder.FullName -AclObject $parent

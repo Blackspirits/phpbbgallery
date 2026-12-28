@@ -45,6 +45,7 @@ $lang = array_merge($lang, array(
 	'ALBUM_DELETED'                     => 'Dit album is succesvol verwijderd.',
 	'ALBUM_DELETE_FILES_DENIED' => 'Het verwijderen van het album is geannuleerd. Controleer de bestandsrechten in files/phpbbgallery/core/ en probeer het opnieuw.',
 	'ALBUM_DELETE_FILES_REMAIN' => 'Het album is verwijderd, maar sommige bestanden konden niet worden verwijderd. Controleer de paden in het galerijlogboek en verwijder de resterende bestanden handmatig.',
+	'ALBUM_ROLLBACK_UNCONFIRMED' => 'Het terugdraaien van de databasewijzigingen voor album %d kon niet worden bevestigd. Controleer het album, de bestanden en het serverlogboek voordat je het opnieuw probeert.',
 	'ALBUM_DESC'                        => 'Beschrijving',
 	'ALBUM_DESC_EXPLAIN'                => 'Elke HTML opmaak die hier wordt ingevoerd wordt weergegeven zoals het is.',
 	'ALBUM_DESC_TOO_LONG'               => 'De album beschrijving is te lang, deze moet minder zijn dan 4000 karakters.',

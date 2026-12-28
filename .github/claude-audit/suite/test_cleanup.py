@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from urllib.parse import parse_qs, urlsplit
 
 from lab import denied_access, fresh, image, install
 from web import choices, confirm, import_form, queue
@@ -363,6 +364,11 @@ class CleanupTest(unittest.TestCase):
         comment = f.sql("""INSERT INTO g_gallery_comments
             (comment_image_id,comment_user_id,comment_username,comment)
             VALUES(?,999,'Former','Hello')""", key).lastrowid
+        f.sql('UPDATE g_gallery_images SET image_last_comment=?,image_comments=1 WHERE image_id=?', comment, key)
+        f.sql('INSERT INTO g_gallery_watch (album_id,user_id) VALUES(?,2)', self.album)
+        f.sql('INSERT INTO g_gallery_watch (image_id,user_id) VALUES(?,2)', key)
+        subscriptions = 'ucp.php?i=-phpbbgallery-core-ucp-main_module&mode=manage_subscriptions'
+        self.assertIn('Former', f.visit(subscriptions).text_content())
         doc = f.submit(self.form(), **{'author[]': [key], 'comment[]': [comment],
                                       'new_author': 'ADMIN', 'submit': 'Submit'})
         self.assertEqual(f.status, 200)
@@ -375,6 +381,24 @@ class CleanupTest(unittest.TestCase):
         self.assertEqual(f.sql('''SELECT album_last_user_id,album_last_username,album_last_user_colour
                                FROM g_gallery_albums''').fetchone(), author)
         self.assertEqual(f.value('SELECT user_images FROM g_gallery_users WHERE user_id=2'), 1)
+
+        # The same subscriptions must now link to the new profile in all three places.
+        page = f.visit(subscriptions)
+        self.assertEqual(f.status, 200)
+        for field, selected, count in [('album', self.album, 1), ('image', key, 2)]:
+            row, = page.xpath(f'//input[@name="{field}_id_ary[]" and @value="{selected}"]/ancestor::li[1]')
+            self.assertNotIn('Former', row.text_content())
+            links = row.xpath('.//a[contains(@href,"memberlist.php")]')
+            self.assertEqual(len(links), count)
+            for link in links:
+                self.assertEqual(link.text_content(), author[1])
+                self.assertIn('#' + author[2], link.get('style', ''))
+                params = parse_qs(urlsplit(link.get('href')).query)
+                self.assertEqual(params['mode'], ['viewprofile'])
+                self.assertEqual(params['u'], [str(author[0])])
+        profile = f.visit(links[0].get('href'))
+        self.assertEqual(f.status, 200)
+        self.assertIn(author[1], profile.xpath('//dl[contains(@class,"profile-details")]/dd/span/text()'))
 
     def test_only_a_blank_author_defaults_to_guest(self):
         f = self.f
@@ -422,6 +446,21 @@ class CleanupTest(unittest.TestCase):
         self.assertEqual(f.value('SELECT pf_gallery_palbum FROM g_profile_fields_data WHERE user_id=2'), '')
         self.assertEqual(f.value("SELECT config_value FROM g_config WHERE config_name='phpbb_gallery_newest_pega_album_id'"),
                          str(previous))
+
+    def test_personal_deletion_stops_when_the_original_cannot_be_removed(self):
+        f = self.f
+        album = f.album('Former')
+        f.sql('UPDATE g_gallery_albums SET album_user_id=999 WHERE album_id=?', album)
+        photo, path = f.photo(album, 'Published', 999, 'Former')
+        draft, pending = f.photo(album, 'Draft', 999, 'Former', status=3)
+        doc = self.request_delete(self.form(), **{'personal[]': [999]})
+        with denied_access(f.source):
+            page = confirm(f, doc)
+        self.assertIn('Some files could not be processed', page.text_content())
+        self.assertTrue(path.is_file() and pending.is_file())
+        self.assertEqual(f.value('SELECT album_user_id FROM g_gallery_albums WHERE album_id=?', album), 999)
+        self.assertEqual(f.sql('SELECT image_id FROM g_gallery_images WHERE image_album_id=? ORDER BY image_id',
+                               album).fetchall(), [(photo,), (draft,)])
 
     def test_restored_owner_keeps_their_personal_photos(self):
         f = self.f

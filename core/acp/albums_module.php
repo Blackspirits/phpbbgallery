@@ -94,10 +94,17 @@ class albums_module
 
 					$errors = $manage_albums->delete_album($album_id, $action_images, $action_subalbums, $images_to_id, $subalbums_to_id);
 
-					// The album is already gone. Do not redisplay its deletion form.
-					if (isset($errors['cleanup']))
+					if (isset($errors['rollback']) && $db->get_transaction())
 					{
-						trigger_error($errors['cleanup'] . adm_back_link($this->u_action . '&amp;parent_id=' . $this->parent_id), E_USER_WARNING);
+						// The normal ACP footer calls sql_close(), which commits an open transaction.
+						$response = new \Symfony\Component\HttpFoundation\Response($errors['rollback'], 503, array('Content-Type' => 'text/plain; charset=UTF-8'));
+						$response->send();
+						exit_handler();
+					}
+					// A committed or uncertain deletion must not reopen the deletion form.
+					if (isset($errors['cleanup']) || isset($errors['rollback']))
+					{
+						trigger_error(implode('<br />', $errors) . adm_back_link($this->u_action . '&amp;parent_id=' . $this->parent_id), E_USER_WARNING);
 					}
 					if (sizeof($errors))
 					{

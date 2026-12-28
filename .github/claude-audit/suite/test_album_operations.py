@@ -37,6 +37,49 @@ class AlbumOperationsTest(unittest.TestCase):
         cls.addClassCleanup(directory.cleanup)
         cls.template = install(Path(directory.name))
 
+    def test_unconfirmed_rollback_warns_in_the_acp_and_the_server_log(self):
+        with fresh(self.template) as f:
+            target = f.album('Target')
+            _, path = f.photo(target, 'Photo')
+            before = path.read_bytes()
+            driver = f.board / 'phpbb/db/driver/sqlite3.php'
+            source = driver.read_text()
+            marker = "return @$this->dbo->exec('ROLLBACK');"
+            self.assertEqual(source.count(marker), 1)
+            driver.write_text(source.replace(marker, r"""
+                $signal = dirname(__DIR__, 3) . '/stop-rollback';
+                if (is_file($signal)) {
+                    $mode = file_get_contents($signal);
+                    unlink($signal);
+                    if ($mode === 'double-exception') {
+                        file_put_contents($signal, 'exception');
+                    }
+                    if ($mode === 'exception' || $mode === 'double-exception') {
+                        throw new \RuntimeException('Rollback interrupted');
+                    }
+                    if ($mode === 'lost-reply') {
+                        $this->dbo->exec('ROLLBACK');
+                    }
+                    return false;
+                }
+            """ + marker))
+            f.login(acp=True)
+            signal = f.board / 'stop-rollback'
+            for mode in ('refused', 'lost-reply', 'exception', 'double-exception'):
+                with self.subTest(mode=mode), denied_access(f.source):
+                    form = album_form(f, 'delete', target)
+                    signal.write_text(mode)
+                    doc = f.submit(form, action_images='delete', update='Submit')
+                    self.assertFalse(signal.exists())
+                    if mode == 'double-exception':
+                        self.assertEqual(f.status, 503)
+                    self.assertIn('Could not confirm the database rollback', doc.text_content())
+                    self.assertNotIn('This album has been deleted successfully', doc.text_content())
+                    self.assertEqual(f.value('SELECT image_album_id FROM g_gallery_images'), target)
+                    self.assertEqual(path.read_bytes(), before)
+            f.logs.seek(0)
+            self.assertEqual(f.logs.read().count(f'Gallery rollback unconfirmed for album {target}'.encode()), 4)
+
     def test_denied_unlink_rolls_back_the_whole_tree(self):
         with fresh(self.template) as f:
             parent = f.album('Parent', right=4)

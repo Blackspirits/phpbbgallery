@@ -45,6 +45,7 @@ $lang = array_merge($lang, array(
 	'ALBUM_DELETED'                     => 'Dieses Album wurde erfolgreich gelöscht',
 	'ALBUM_DELETE_FILES_DENIED' => 'Löschen des Albums abgebrochen. Prüfe die Dateiberechtigungen in files/phpbbgallery/core/ und versuche es erneut.',
 	'ALBUM_DELETE_FILES_REMAIN' => 'Das Album wurde gelöscht, aber einige Dateien konnten nicht entfernt werden. Prüfe die Pfade im Galerieprotokoll und entferne die verbliebenen Dateien manuell.',
+	'ALBUM_ROLLBACK_UNCONFIRMED' => 'Die Rücknahme der Datenbankänderungen für Album %d konnte nicht bestätigt werden. Prüfe das Album, die Dateien und das Serverprotokoll, bevor du es erneut versuchst.',
 	'ALBUM_DESC'                        => 'Beschreibung',
 	'ALBUM_DESC_EXPLAIN'                => 'Jede verwendete HTML-Auszeichnung wird so, wie sie ist, angezeigt.',
 	'ALBUM_DESC_TOO_LONG'               => 'Die Beschreibung des Albums ist zu lang. Sie muss weniger als 4000 Zeichen umfassen.',

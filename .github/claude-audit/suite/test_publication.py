@@ -93,12 +93,40 @@ class PublicationTest(unittest.TestCase):
 
     def test_mixed_quick_upload_returns_successes_and_errors(self):
         f = self.f
-        form = f.visit(self.path).get_element_by_id('postform')
-        response = json.load(f.post_upload(form, [('first.jpg', jpeg()), ('empty.jpg', b'')], quick=True))
-        self.assertEqual(len([s for s in response['files'] if s.get('url')]), 1)
-        self.assertEqual(len([s for s in response['files'] if s.get('error')]), 1)
-        self.check_totals(1)
-        self.assertFalse(f.value('SELECT COUNT(*) FROM g_gallery_images WHERE image_status=3'))
+        before = set(f.source.iterdir())
+        for n, empty_first in enumerate((True, False), 1):
+            with self.subTest(empty_first=empty_first):
+                form = f.visit(self.path).get_element_by_id('postform')
+                data = jpeg((400 + n, 300))
+                parts = [('photo%d.jpg' % n, data), ('empty.jpg', b'')]
+                response = json.load(f.post_upload(form, parts[::-1] if empty_first else parts, quick=True))
+                saved, = [s for s in response['files'] if s.get('url')]
+                self.assertEqual(len([s for s in response['files'] if s.get('error')]), 1)
+                self.check_totals(n)
+                self.assertFalse(f.value('SELECT COUNT(*) FROM g_gallery_images WHERE image_status=3'))
+                paths = [f.source / row[0] for row in f.sql('SELECT image_filename FROM g_gallery_images ORDER BY image_id')]
+                self.assertEqual(set(f.source.iterdir()) - before, set(paths))
+                self.assertEqual(paths[-1].read_bytes(), data)
+                self.assertEqual(saved['size'], len(data))
+                page = f.visit(saved['url'])
+                self.assertEqual(f.status, 200)
+                self.assertIn('photo%d' % n, page.text_content())
+
+    def test_missing_upload_file_is_not_published_or_credited(self):
+        f = self.f
+        before = set(f.source.iterdir())
+        # Lose the staged file just before obtaining its stored size.
+        module = f.board / 'ext/phpbbgallery/core/upload.php'
+        source = module.read_text()
+        marker = 'return $this->file_to_database($additional_sql_data);'
+        self.assertEqual(source.count(marker), 1)
+        module.write_text(source.replace(marker, "unlink($this->file->get('destination_file'));" + marker))
+        _, response = f.upload(self.album, 'gone.jpg', jpeg(), quick=True)
+        self.assertEqual(len(response), 1)
+        self.assertIn('gone.jpg', response[0]['error'])
+        self.assertFalse(f.value('SELECT COUNT(*) FROM g_gallery_images'))
+        self.assertEqual(set(f.source.iterdir()), before)
+        self.check_totals(0)
 
     def test_quick_zip_publishes_only_valid_entries_that_fit(self):
         f = self.f
@@ -206,6 +234,14 @@ class PublicationTest(unittest.TestCase):
 
     def test_double_submit_counts_once_even_with_spare_capacity(self):
         self.race(True, 5, 5)
+
+    def test_double_submit_with_rotation_cannot_overwrite_the_winner(self):
+        before = set(self.f.source.iterdir())
+        self.race(True, 5, 5, '90')
+        path = self.f.source / self.f.value('SELECT image_filename FROM g_gallery_images')
+        self.assertEqual(set(self.f.source.iterdir()) - before, {path})
+        with Image.open(path) as photo:
+            self.assertEqual(photo.size, (480, 320))
 
     def test_last_album_slot(self):
         self.race(False, 1, 5)

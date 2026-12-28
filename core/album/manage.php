@@ -713,25 +713,43 @@ class manage
 		try
 		{
 			$errors = $this->delete_album_tree($album_id, $action_images, $action_subalbums, $images_to_id, $subalbums_to_id, $pending_files);
-			if ($errors)
+			if (!$errors && $pending_files && !$this->gallery_image->can_delete_files($pending_files))
 			{
-				return $errors;
+				$errors = array($this->language->lang('ALBUM_DELETE_FILES_DENIED'));
 			}
-			if ($pending_files && !$this->gallery_image->can_delete_files($pending_files))
+			if (!$errors && !$this->db->sql_transaction('commit'))
 			{
-				return array($this->language->lang('ALBUM_DELETE_FILES_DENIED'));
-			}
-			if (!$this->db->sql_transaction('commit'))
-			{
-				return array($this->language->lang('FORM_INVALID'));
+				$errors = array($this->language->lang('FORM_INVALID'));
 			}
 		}
 		finally
 		{
-			if ($this->db->get_transaction())
+			// A thrown exception may leave the transaction open. Retry once without
+			// losing the warning if the second rollback also throws.
+			for ($attempt = 0; $attempt < 2 && $this->db->get_transaction(); $attempt++)
 			{
-				$this->db->sql_transaction('rollback');
+				try
+				{
+					if ($this->db->sql_transaction('rollback'))
+					{
+						break;
+					}
+				}
+				catch (\Throwable $e)
+				{
+					// Handle both a missing reply and an explicit refusal below.
+				}
+				if (!$attempt)
+				{
+					// The SQL connection itself may be unusable. Log independently of it.
+					error_log('Gallery rollback unconfirmed for album ' . (int) $album_id);
+					$errors = array('rollback' => $this->language->lang('ALBUM_ROLLBACK_UNCONFIRMED', (int) $album_id));
+				}
 			}
+		}
+		if ($errors)
+		{
+			return $errors;
 		}
 		// Invalidate both caches after the new tree is visible to concurrent readers.
 		$this->gallery_cache->destroy_albums();

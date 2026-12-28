@@ -66,7 +66,10 @@ class GalleryTests(unittest.TestCase):
         # A previously accepted photo can also be above the current limits.
         f.config('max_height', 700)
         f.purge()
-        self.assertIn('dimension size is too large', edit(270).text_content())
+        message = edit(270).text_content()
+        self.assertIn('dimension size is too large', message)
+        self.assertIn('Maximum dimensions', message)
+        self.assertIn('× 700', message)
         self.assertEqual(data, original.read_bytes())
         f.config('max_height', 1024)
         f.purge()
@@ -330,6 +333,21 @@ class GalleryTests(unittest.TestCase):
         self.assertEqual(original, path.read_bytes())
         self.assertEqual(files, set(f.source.iterdir()))
         self.assertIn('write access', doc.text_content())
+
+    def test_resize_failure_identifies_the_file_and_leaves_no_record(self):
+        f, album = self.forum()
+        f.login()
+        module = f.board / 'ext/phpbbgallery/core/file/file.php'
+        source = module.read_text()
+        marker = '$this->resized = true;'
+        self.assertEqual(source.count(marker), 1)
+        module.write_text(source.replace(marker, '$this->resized = false;'))
+        before = set(f.source.iterdir())
+        _, files = f.upload(album, 'wide.jpg', jpeg((1500, 800)), quick=True)
+        self.assertEqual(len(files), 1)
+        self.assertIn('wide.jpg', files[0]['error'])
+        self.assertEqual(set(f.source.iterdir()), before)
+        self.assertFalse(f.value('SELECT COUNT(*) FROM g_gallery_images'))
 
     def test_resize_narrow_photo(self):
         f, album = self.forum()

@@ -334,17 +334,22 @@ class cleanup
 		$count = 0;
 		foreach ($albums as $album_id => $files)
 		{
-			$this->moderate->delete_images(array_keys($files), $files, $album_id);
-			$count += count($files);
+			$ok = $this->moderate->delete_images(array_keys($files), $files, $album_id, $deleted);
+			$count += count($deleted);
 			if (is_array($removed))
 			{
-				$removed += $files;
+				$removed += $deleted;
+			}
+			if (!$ok)
+			{
+				return false;
 			}
 		}
-		// Incomplete uploads are outside moderation. Remove them with their album only.
-		if ($orphans)
+		// Incomplete uploads are outside moderation. A concurrent publication
+		// must never be treated as an unfinished upload.
+		if ($orphans && (!$this->image->can_delete_files($orphans) || !$this->image->delete_orphans(array_keys($orphans), $orphans)))
 		{
-			$this->image->delete_images(array_keys($orphans), $orphans, false);
+			return false;
 		}
 		return $count;
 	}
@@ -357,6 +362,10 @@ class cleanup
 			return 'CLEAN_SOURCE_UNAVAILABLE';
 		}
 		$count = $this->delete_matching_images($this->db->sql_in_set('image_id', (array) $image_ids, false, true), true, false, $removed);
+		if ($count === false)
+		{
+			return 'CLEAN_ENTRIES_FAILED';
+		}
 		if (!$count)
 		{
 			return 'CLEAN_NO_ACTION';
@@ -435,6 +444,10 @@ class cleanup
 		$where = $this->db->sql_in_set('image_id', (array) $image_ids, false, true) . '
 			AND image_user_id NOT IN (SELECT user_id FROM ' . USERS_TABLE . ')';
 		$count = $this->delete_matching_images($where);
+		if ($count === false)
+		{
+			return 'CLEAN_ENTRIES_FAILED';
+		}
 		if (!$count)
 		{
 			return 'CLEAN_NO_ACTION';
@@ -489,7 +502,19 @@ class cleanup
 			return array();
 		}
 
-		$this->delete_matching_images($this->db->sql_in_set('image_album_id', $delete_albums), false, true);
+		$where = $this->db->sql_in_set('image_album_id', $delete_albums);
+		if ($this->delete_matching_images($where, false, true) === false)
+		{
+			return array('CLEAN_ENTRIES_FAILED');
+		}
+		// Leave the album and its profile intact if a photo was skipped.
+		$result = $this->db->sql_query_limit('SELECT image_id FROM ' . $this->images_table . ' WHERE ' . $where, 1);
+		$remaining = $this->db->sql_fetchrow($result);
+		$this->db->sql_freeresult($result);
+		if ($remaining)
+		{
+			return array('CLEAN_NO_ACTION');
+		}
 		$this->notification->delete_albums($delete_albums);
 		$sql = 'DELETE FROM ' . $this->albums_table . '
 			WHERE ' . $this->db->sql_in_set('album_id', $delete_albums);
@@ -537,6 +562,10 @@ class cleanup
 			}
 		}
 		$count = $this->delete_matching_images(implode(' AND ', $where));
+		if ($count === false)
+		{
+			return 'CLEAN_ENTRIES_FAILED';
+		}
 		return $count ? 'CLEAN_PRUNE_DONE' : 'CLEAN_NO_ACTION';
 	}
 

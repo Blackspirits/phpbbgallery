@@ -193,15 +193,17 @@ class image
 	}
 
 	/** Restrict both the removal and its dependent rows to the moderated album. */
-	public function delete_moderated_images($images, $filenames, $album_id, callable $delete_related)
+	public function delete_moderated_images($images, $filenames, $album_id, callable $delete_related, &$removed = null, $pending_only = false)
 	{
-		$scope = ' AND image_album_id = ' . (int) $album_id . '
-			AND image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN;
-		return $this->remove_images($images, $filenames, true, false, $scope, $delete_related);
+		$scope = ' AND image_album_id = ' . (int) $album_id;
+		$scope .= $pending_only ? ' AND image_status = ' . (int) \phpbbgallery\core\block::STATUS_UNAPPROVED :
+			' AND image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN;
+		return $this->remove_images($images, $filenames, true, false, $scope, $delete_related, $removed);
 	}
 
-	private function remove_images($images, $filenames, $resync_albums, $skip_files, $scope = '', $delete_related = null)
+	private function remove_images($images, $filenames, $resync_albums, $skip_files, $scope = '', $delete_related = null, &$removed = null)
 	{
+		$removed = array();
 		if (empty($images))
 		{
 			return true;
@@ -319,6 +321,10 @@ class image
 
 			if ($deleted && $delete_related)
 			{
+				if (!$this->can_delete_files($deleted))
+				{
+					return false;
+				}
 				$delete_related(array_keys($deleted));
 			}
 			if (!$this->db->get_transaction())
@@ -352,6 +358,7 @@ class image
 			}
 		}
 
+		$removed = $deleted;
 		$failed = $deleted && !$skip_files && $this->delete_files($deleted);
 		foreach ($targets as $album => $target)
 		{
@@ -688,21 +695,6 @@ class image
 			return array();
 		}
 
-		$sql = 'SELECT image_id, image_status, image_name, image_user_id
-			FROM ' . $this->table_images . '
-			WHERE image_album_id = ' . (int) $album_id . '
-				AND image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN . '
-				AND image_status <> ' . (int) $status . '
-				AND ' . $this->db->sql_in_set('image_id', $image_ids) . '
-			ORDER BY image_id ASC';
-		$result = $this->db->sql_query($sql);
-		$rows = $this->db->sql_fetchrowset($result);
-		$this->db->sql_freeresult($result);
-		if (!$rows)
-		{
-			return array();
-		}
-
 		$pending = \phpbbgallery\core\block::STATUS_UNAPPROVED;
 		$changed = $counted = array();
 		$own_transaction = !$this->db->get_transaction();
@@ -712,14 +704,35 @@ class image
 		}
 		try
 		{
-			// The limit may have dropped since these photos entered moderation.
+			// Another moderator may have changed the same pending photos while
+			// this request waited for a slot. Read their status under the lock.
+			$slots = $status === $pending ? $this->album->lock_image_count($album_id) :
+				$this->album->lock_publication_slots($album_id);
+			if ($slots === false)
+			{
+				return array();
+			}
+			$sql = 'SELECT image_id, image_status, image_name, image_user_id
+				FROM ' . $this->table_images . '
+				WHERE image_album_id = ' . (int) $album_id . '
+					AND image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN . '
+					AND image_status <> ' . (int) $status . '
+					AND ' . $this->db->sql_in_set('image_id', $image_ids) . '
+				ORDER BY image_id ASC';
+			$result = $this->db->sql_query($sql);
+			if (!$result)
+			{
+				return array();
+			}
+			$rows = $this->db->sql_fetchrowset($result);
+			$this->db->sql_freeresult($result);
+			if (!$rows)
+			{
+				return array();
+			}
+
 			if ($status !== $pending)
 			{
-				$slots = $this->album->lock_publication_slots($album_id);
-				if ($slots === false)
-				{
-					return array();
-				}
 				$required = 0;
 				foreach ($rows as $row)
 				{
@@ -814,6 +827,7 @@ class image
 		{
 			$this->gallery_log->add_log('moderator', 'unapprove', $album_id, $row['image_id'], array('LOG_GALLERY_UNAPPROVED', $row['image_name']));
 		}
+		return count($rows);
 	}
 
 	/**

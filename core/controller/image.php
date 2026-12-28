@@ -993,7 +993,12 @@ class image
 				$rotation_error = $image_tools->rotate_image($rotate, false);
 				if ($rotation_error)
 				{
-					$errors[] = $this->language->lang($rotation_error);
+					$message = $this->language->lang($rotation_error);
+					if ($rotation_error === 'UPLOAD_IMAGE_SIZE_TOO_BIG')
+					{
+						$message .= ' (' . $this->language->lang('MAX_DIMENSIONS') . ' ' . (int) $this->gallery_config->get('max_width') . ' × ' . (int) $this->gallery_config->get('max_height') . ')';
+					}
+					$errors[] = $message;
 				}
 				else
 				{
@@ -1160,7 +1165,14 @@ class image
 
 		if (confirm_box(true))
 		{
-			$this->moderate->delete_images(array($image_id), array($image_id => $image_data['image_filename']), $album_id);
+			if (!$this->moderate->delete_images(array($image_id), array($image_id => $image_data['image_filename']), $album_id, $deleted))
+			{
+				trigger_error('NO_WRITE_ACCESS');
+			}
+			if (!$deleted)
+			{
+				trigger_error('DELETED_IMAGE_NOT');
+			}
 			$this->album->update_info($album_id);
 
 			$message = $this->language->lang('DELETED_IMAGE') . '<br />';
