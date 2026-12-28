@@ -142,6 +142,22 @@ class cleanup
 		return $files;
 	}
 
+	/** Check that the regular file at this path still matches the open handle. */
+	private function matches_file($stat, $current)
+	{
+		if (!$stat || !$current || ($current['mode'] & 0170000) !== 0100000 || $current['ino'] !== $stat['ino'])
+		{
+			return false;
+		}
+		// PHP 7.2/7.3 on Windows has no inode and reports different devices
+		// for fstat and lstat. Compare creation time and size in that case.
+		if (DIRECTORY_SEPARATOR === '\\' && !$stat['ino'])
+		{
+			return $current['ctime'] === $stat['ctime'] && $current['size'] === $stat['size'];
+		}
+		return $current['dev'] === $stat['dev'];
+	}
+
 	/**
 	 * Reserve the import name exclusively and verify the entire copy before
 	 * removing a source. Existing files and failed copies are never consumed.
@@ -167,13 +183,13 @@ class cleanup
 		$closed = @fclose($output);
 		clearstatcache();
 		$current = @lstat($destination);
-		if (!$copy || !$current || $current['dev'] !== $copy['dev'] || $current['ino'] !== $copy['ino'])
+		if (!$this->matches_file($copy, $current))
 		{
 			return false;
 		}
 		// If the original disappeared, the new file may be the only copy left.
 		$original = @lstat($source);
-		if (!$original || !$stat || $original['dev'] !== $stat['dev'] || $original['ino'] !== $stat['ino'])
+		if (!$this->matches_file($stat, $original))
 		{
 			return false;
 		}

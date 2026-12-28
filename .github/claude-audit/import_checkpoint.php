@@ -144,11 +144,18 @@ try
 	$cleanup = new ReflectionClass(\phpbbgallery\acpcleanup\cleanup::class);
 	$move = $cleanup->getMethod('move_to_import');
 	$move->setAccessible(true);
+	$service = $cleanup->newInstanceWithoutConstructor();
 	file_put_contents($source, 'contents');
-	if (!$move->invoke($cleanup->newInstanceWithoutConstructor(), $source, $destination)
+	if (!$move->invoke($service, $source, $destination)
 		|| file_exists($source) || file_get_contents($destination) !== 'contents')
 	{
 		throw new RuntimeException('Could not move an orphan file to the import folder');
+	}
+	file_put_contents($source, 'different');
+	if ($move->invoke($service, $source, $destination)
+		|| file_get_contents($source) !== 'different' || file_get_contents($destination) !== 'contents')
+	{
+		throw new RuntimeException('An existing import destination must be preserved');
 	}
 }
 finally
