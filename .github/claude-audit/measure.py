@@ -6,7 +6,7 @@ import subprocess
 import sys
 import time
 
-HEAD = '3807111be3f1703432225fa717809f08ea9e4da1'
+HEAD = 'e23a85ccfa7f42671ceeb40c5eb8d539c0733eb8'
 GROUPS = {'funcionais': [],
  'importacao': ['test_import_recovery', 'test_import'],
  'testes-importacao': ['test_import', 'test_import_recovery'],
@@ -15,7 +15,10 @@ GROUPS = {'funcionais': [],
  'albuns': ['test_album_transaction',
             'test_album_operations',
             'test_albums',
-            'test_review_followup.ReviewFollowupTest.test_personal_directory_filters_and_pagination'],
+            'test_review_followup.ReviewFollowupTest.test_personal_directory_filters_and_pagination',
+            'test_review_followup.ReviewFollowupTest.test_personal_album_deletion_keeps_other_public_photos_and_counts',
+            'test_review_followup.ReviewFollowupTest.test_personal_deletion_failed_photo_removal_preserves_the_whole_tree',
+            'test_review_followup.ReviewFollowupTest.test_personal_subalbum_late_unlink_failure_keeps_parent_and_warns_member'],
  'concursos': ['test_albums', 'test_album_operations', 'test_gallery.GalleryTests.test_upload_window'],
  'envio': ['test_gallery', 'test_publication'],
  'rotacao': ['test_gallery', 'test_album_operations', 'test_publication'],

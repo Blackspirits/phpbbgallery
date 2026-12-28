@@ -8,23 +8,23 @@ import subprocess
 import sys
 
 BASE = 'd123ada0d5895763506c8fd102e8d5d9d192234c'
-HEAD = '3807111be3f1703432225fa717809f08ea9e4da1'
+HEAD = 'e23a85ccfa7f42671ceeb40c5eb8d539c0733eb8'
 REPO = 'Blackspirits/phpbbgallery'
-GROUPS = {'funcionais': [115, 116, 117],
+GROUPS = {'funcionais': [117, 118, 119],
  'importacao': [37, 38, 39, 40, 41, 42, 43, 44, 45, 46],
  'testes-importacao': [3, 6, 18, 19],
  'limpeza': [26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36],
  'testes-limpeza': [4, 5, 9, 15],
  'albuns': [12, 13, 47, 49, 52, 53, 51, 58],
  'concursos': [14, 48, 55, 56],
- 'envio': [60, 91, 95],
+ 'envio': [60, 93, 97],
  'rotacao': [8, 57, 61],
- 'integracao': [11, 17, 23, 90, 92, 93, 94],
- 'imagens-gestao': [54, 59, 62, 87, 88, 96],
- 'exif': [16, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108],
+ 'integracao': [11, 17, 23, 92, 94, 95, 96],
+ 'imagens-gestao': [54, 59, 62, 87, 88, 98, 89, 90],
+ 'exif': [16, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110],
  'ci': [1, 2, 10, 20, 24, 25],
- 'phpunit': [109, 110, 111, 112, 113, 114],
- 'publicacao': [21, 22, 50, 7, 89],
+ 'phpunit': [111, 112, 113, 114, 115, 116],
+ 'publicacao': [21, 22, 50, 7, 91],
  'idiomas': [63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86]}
 FIXES = {'funcionais': {'F-037': ('3.4.3',
                           'Mensagem de ativação das extensões',
@@ -74,7 +74,11 @@ FIXES = {'funcionais': {'F-037': ('3.4.3',
                 'A01': ('B128',
                         'Retoma de registos antigos',
                         'Uma foto com dois erros no registo do 3.4.3 pode alterar a numeração e os totais? Distingue '
-                        'os casos recuperáveis e o aviso sobre dados ambíguos. Confere a retoma real.')},
+                        'os casos recuperáveis e o aviso sobre dados ambíguos. Confere a retoma real.'),
+                'H01': ('B163',
+                        'Diretório de importação indisponível',
+                        'Testa a listagem, formulário antigo e retoma quando falta a pasta ou deixa de ser legível. '
+                        'Confere o aviso, originais, lote e recuperação do acesso.')},
  'testes-importacao': {'F-025': ('3.4.3',
                                  'Pasta de progresso sem acesso de escrita',
                                  'Sem permissão para escrever o ficheiro de progresso, o ACP comunica a falha e evita '
@@ -110,7 +114,15 @@ FIXES = {'funcionais': {'F-037': ('3.4.3',
                        'R02': ('B118/125/042–047/006',
                                'Receção de lotes',
                                'O que provam os casos do lote final, lote intermédio, resposta perdida e progresso '
-                               'ausente? Confere o ensaio duplo de I/O.')},
+                               'ausente? Confere o ensaio duplo de I/O.'),
+                       'H02': ('B158',
+                               'Retoma e rótulos antigos',
+                               'Lê e testa colisões entre nomes com espaços finais ou com U+FEFF e nomes sem marca no '
+                               '3.4.3, bem como o caso único e a retoma posterior.'),
+                       'H03': ('B068',
+                               'Aviso do ACP sem escrita',
+                               'Verifica se a criação e a retoma sem permissão de escrita mostram um erro e evitam '
+                               'sucesso, criação e redirecionamento incorretos.')},
  'limpeza': {'F-002': ('3.4.3',
                        'Recuperação de fotos sem perda de originais',
                        'Ao recuperar fotos sem registo, uma pasta ou outra foto já ocupa o destino. Confirmar ou '
@@ -138,7 +150,11 @@ FIXES = {'funcionais': {'F-037': ('3.4.3',
              'R03': ('B074/108',
                      'Seleções sobrepostas e idioma',
                      'A mesma foto sem origem e sem autor é processada apenas uma vez? Os textos russos ficaram '
-                     'traduzidos?')},
+                     'traduzidos?'),
+             'H05': ('B049',
+                     'Reposição sem ligações físicas',
+                     'Confere a substituição tardia do original com e sem link ativo, conteúdos preservados, aviso e '
+                     'nome recuperado.')},
  'testes-limpeza': {'F-007': ('3.4.3',
                               'Compatibilidade do módulo de limpeza',
                               'O módulo de limpeza é sintaticamente compatível com PHP 7.2 e 7.3, tendo em conta as '
@@ -160,7 +176,11 @@ FIXES = {'funcionais': {'F-037': ('3.4.3',
                     'R04': ('B089/090/010/024–030',
                             'Substituição da origem',
                             'Existe ainda intervalo em que a limpeza possa perder a origem? Há cenários reais sem '
-                            'hardlinks e com permissões restritas?')},
+                            'hardlinks e com permissões restritas?'),
+                    'H04': ('B111/B115',
+                            'Poda e dados inválidos',
+                            'Testa o formulário sem chave válida, data impossível, sufixos, ano 0030 e data bissexta. '
+                            'Alguma foto pode ser apagada indevidamente?')},
  'albuns': {'F-003': ('3.4.3',
                       'Destino dos subálbuns antes da eliminação',
                       'Ao eliminar um álbum com fotos e mover os subálbuns sem destino válido, o aviso mantém a '
@@ -189,7 +209,22 @@ FIXES = {'funcionais': {'F-037': ('3.4.3',
                     'Diretório e paginação',
                     'As letras e # em gallery/users filtram corretamente? Confere o filtro ao avançar e voltar uma '
                     'página no ensaio do grupo integracao em test_review_followup.py. Verifica as permissões e '
-                    'regressões na listagem.')},
+                    'regressões na listagem.'),
+            'H07': ('B212',
+                    'Falha tardia com subálbuns',
+                    'Confere se a eliminação de um álbum após mover o filho preserva as fotos do filho, avisa e '
+                    'regista os ficheiros não eliminados.'),
+            'H08': ('B197',
+                    'Retoma vazia na ressincronização',
+                    'Testa a última linha parcial e a eliminação do maior ID. Confere também os limites de página.'),
+            'H18': ('B282',
+                    'Eliminação no painel do utilizador',
+                    'Inspeciona core/ucp/main_module.php e a transação do ACP. Confere falha de eliminação de fotos ou '
+                    'álbuns, perfil, subscrições, ficheiros e êxito parcial.'),
+            'H26': ('B306',
+                    'Cache durante a revalidação',
+                    'Verifica a janela entre put e verificação do escritor e os percursos de invalidação no ACP, '
+                    'limpeza e UCP. Lê e testa os quatro casos de concorrência.')},
  'concursos': {'F-015': ('3.4.3',
                          'Data de fim de concurso em branco',
                          'Ao criar um concurso com início e votação válidos mas sem data final, o formulário em PHP 8 '
@@ -229,7 +264,11 @@ FIXES = {'funcionais': {'F-037': ('3.4.3',
                'A04': ('B188',
                        'Alterar o fim de um concurso fechado',
                        'Alterar o fim de um concurso mantendo a data no passado mantém prémios ou datas '
-                       'desatualizados? Verifica também a mudança de foto premiada pela moderação.')},
+                       'desatualizados? Verifica também a mudança de foto premiada pela moderação.'),
+               'H09': ('B032–B044',
+                       'Envios em concursos',
+                       'Lê e executa test_gallery.py::test_upload_window para ambos os POST antes da abertura, durante '
+                       'e depois do prazo.')},
  'envio': {'F-021': ('3.4.3',
                      'Resposta a um envio rápido',
                      'No envio rápido de uma foto, o número de resultados e URLs na resposta corresponde ao número de '
@@ -253,7 +292,11 @@ FIXES = {'funcionais': {'F-037': ('3.4.3',
            'T04': ('B325',
                    'Ficheiro perdido antes da inserção',
                    'Se o ficheiro desaparecer entre o movimento e o registo, há mensagem com o nome, sem registo ou '
-                   'crédito?')},
+                   'crédito?'),
+           'H25': ('B010',
+                   'Fluxo de envio rápido',
+                   'Confere o cliente em quick_upload_client.cjs e test_gallery.py, incluindo quota HTTP real, files '
+                   'vazio, 503 e ZIP sem imagens. Distingue o teste de navegador externo.')},
  'rotacao': {'F-004': ('3.4.3',
                        'Rotação numa edição recusada',
                        'Editar uma foto com título vazio e rotação de 90° preserva o título anterior, as dimensões e '
@@ -285,7 +328,15 @@ FIXES = {'funcionais': {'F-037': ('3.4.3',
              'T05': ('B256 e B321',
                      'Erros de rotação e redução',
                      'A recusa de rotação por dimensões informa o limite? A redução falhada identifica o nome do '
-                     'ficheiro? Lê os testes reais.')},
+                     'ficheiro? Lê os testes reais.'),
+             'H10': ('B235',
+                     'Rotação de 90 graus recusada',
+                     'Confere título vazio com 90 e 180 graus. Verifica bytes, metadados e ausência de alterações '
+                     'indevidas.'),
+             'H11': ('B272',
+                     'Campo nulo após commit',
+                     'Confere GD e extensão com campo NULL e resposta de commit perdida. Verifica se o ficheiro se '
+                     'mantém consistente com a BD, incluindo coluna ausente e valor vazio.')},
  'integracao': {'F-012': ('3.4.3',
                           'Contagem de fotos ao apagar um álbum pessoal',
                           'Com uma foto publicada noutro álbum, apagar um álbum pessoal vazio ou com um envio '
@@ -310,7 +361,17 @@ FIXES = {'funcionais': {'F-037': ('3.4.3',
                         'Envio misto',
                         'Com um JPEG válido seguido por ficheiro vazio num único pedido AJAX, o primeiro fica '
                         'acessível? Confere a resposta, BD, disco e fluxo normal do cliente. Confere a ordem inversa, '
-                        'os ZIP mistos e os limites de quota.')},
+                        'os ZIP mistos e os limites de quota.'),
+                'H06': ('B203/B238',
+                        'Filtro do diretório',
+                        'Confere ab e % em first_char e a passagem à página seguinte. Lê test_review_followup.py.'),
+                'H13': ('B336/B337',
+                        'Nomes acessíveis com aspas',
+                        'Testa nomes com aspas e ampersand, em bruto e codificados, para os dois tipos de subscrição.'),
+                'H14': ('B057',
+                        'Paginação e leitor de ecrã',
+                        'Distingue HTML da execução em ecrã estreito/tecnologia de apoio. Verifica o que está testado '
+                        'na suite e declara o limite da ferramenta.')},
  'imagens-gestao': {'F-009': ('3.4.3',
                               'Total de fotos após eliminação pela moderação',
                               'Ao eliminar a única foto contabilizada através da moderação, os contadores do álbum e '
@@ -360,7 +421,31 @@ FIXES = {'funcionais': {'F-037': ('3.4.3',
                             'Confere que o moderador recebe um aviso e que a recusa confirmada pela BD fica registada '
                             'uma única vez mesmo quando unlink falha. Distingue pré-validação, falha depois do commit, '
                             'reversão e concorrência. Lê '
-                            'test_disapproval_logs_committed_removal_even_when_unlink_fails.')},
+                            'test_disapproval_logs_committed_removal_even_when_unlink_fails.'),
+                    'H12': ('B236',
+                            'Falha na mudança de álbum',
+                            'Confere a atualização ignorada ou recusada ao editar, falha ao transferir denúncias, '
+                            'transação, mensagem e registo no êxito.'),
+                    'H15': ('B243/B244',
+                            'Recusa parcial entre álbuns',
+                            'Confere ambas as ordens, recusa parcial, erro de BD ou de disco, contagem, registo e '
+                            'processamento dos outros álbuns.'),
+                    'H16': ('B290',
+                            'Erro de bloqueio na moderação',
+                            'Falhar o bloqueio ainda aparece como zero imagens ou quota? Distingue a ausência legítima '
+                            'de mudança e a falha no serviço e na interface.'),
+                    'H17': ('B285a',
+                            'Eliminação individual após commit',
+                            'Testa um moderador a eliminar uma foto alheia e falha de unlink depois do commit. Compara '
+                            'com falha de permissões antes do commit.'),
+                    'H19': ('B285b',
+                            'ID da notificação por autor',
+                            'Confere que o autor só recebe o ID da sua última fotografia no álbum, com uma notificação '
+                            'por destinatário e álbum.'),
+                    'H20': ('B287',
+                            'Créditos de cada autor',
+                            'Verifica user_images, fotos e comentários dos dois autores antes e depois da aprovação e '
+                            'eliminação. Ver test_albums.py.')},
  'exif': {'F-024': ('3.4.3',
                     'Visibilidade inicial dos dados EXIF',
                     'Na mesma foto JPG, alterar user_viewexif alterna o estado inicial do painel EXIF no prosilver? '
@@ -400,7 +485,15 @@ FIXES = {'funcionais': {'F-037': ('3.4.3',
                      'test_upgrade_recounts_comments_only_on_visible_images.'),
              'R12': ('B260/262',
                      'Contagem de comentários e traduções',
-                     'Confere migração, várias fotos visíveis do mesmo autor e asserções do mock de idioma.')},
+                     'Confere migração, várias fotos visíveis do mesmo autor e asserções do mock de idioma.'),
+             'H21': ('B283',
+                     'Bloqueio entre processos',
+                     'Lê os testes de concorrência e a ordem de aquisição dos bloqueios. O autor executou processos em '
+                     'instalações isoladas MySQL 8 e PostgreSQL 16, em separado.'),
+             'H22': ('B390',
+                     'Índice e migração de recontagem',
+                     'Confere o índice uid, recontagem repetida, linhas em falta, autoria apagada e portabilidade. As '
+                     'instalações MySQL e PostgreSQL foram uma medição externa.')},
  'publicacao': {'R15': ('Concorrência',
                         'Dois envios com uma vaga',
                         'Dois envios normais do mesmo membro com uma única vaga podem ambos gravar? Verifica também '
@@ -428,28 +521,36 @@ FIXES = {'funcionais': {'F-037': ('3.4.3',
                         'O phpBB emite JSON com MESSAGE_TEXT nas recusas por quota do álbum ou do membro. Confere se o '
                         'cliente continua a mostrar Empty file upload result ou se apresenta a explicação ao '
                         'utilizador. Verifica o formato HTML, ordem e erros de ZIP. O teste Chromium é externo à tua '
-                        'execução.')},
+                        'execução.'),
+                'H23': ('B332',
+                        'Avisos HTML no cliente',
+                        'Verifica entidades e ligações no MESSAGE_TEXT e apresentação como texto. O teste em Chromium '
+                        'usa pedidos XHR com respostas controladas.'),
+                'H24': ('B082',
+                        'Ficheiro perdido antes do commit',
+                        'Verifica remoção da foto durante o UPDATE, antes do commit, dados, crédito, repetição e '
+                        'limite das garantias com agentes externos.')},
  'idiomas': {'A03': ('B177',
                      'Cache de álbuns e avisos',
                      'Uma leitura concorrente pode repor a árvore antiga depois do commit? Lê core/cache.php e '
                      'core/album/manage.php. Confere os avisos nos seis idiomas.')}}
 STATES = ['Resolvida', 'Parcial', 'Persiste', 'Intencional', 'Refutada', 'Inconclusiva']
 EXPECTED = {'funcionais': 162,
- 'importacao': 30,
- 'testes-importacao': 31,
- 'limpeza': 20,
- 'testes-limpeza': 21,
- 'albuns': 35,
- 'concursos': 34,
- 'envio': 33,
- 'rotacao': 41,
- 'integracao': 40,
- 'imagens-gestao': 36,
+ 'importacao': 32,
+ 'testes-importacao': 33,
+ 'limpeza': 22,
+ 'testes-limpeza': 23,
+ 'albuns': 46,
+ 'concursos': 42,
+ 'envio': 36,
+ 'rotacao': 46,
+ 'integracao': 45,
+ 'imagens-gestao': 44,
  'exif': 9,
  'ci': 4,
  'phpunit': 256,
- 'publicacao': 20,
- 'idiomas': 7}
+ 'publicacao': 23,
+ 'idiomas': 9}
 
 def check(ok, error):
     if not ok:
@@ -459,14 +560,14 @@ def guard():
     data = json.loads(subprocess.check_output(['gh','api',f'repos/{REPO}/pulls/3']))
     check(data['head']['repo']['full_name']==REPO and data['user']['login']=='Blackspirits' and
           data['state']=='open' and not data['merged'] and not data.get('auto_merge') and data['base']['sha']==BASE and
-          data['head']['sha']==HEAD and (data['changed_files'],data['additions'],data['deletions'])==(117,8252,2202),
+          data['head']['sha']==HEAD and (data['changed_files'],data['additions'],data['deletions'])==(119,9136,2349),
           'The review target changed')
 
 def git(*args):
     return subprocess.check_output(['git', *args]).decode('utf-8')
 
 def manifest():
-    check(sorted(i for group in GROUPS.values() for i in group)==list(range(1,118)), 'Group partition')
+    check(sorted(i for group in GROUPS.values() for i in group)==list(range(1,120)), 'Group partition')
     ns=git('diff','--no-renames','--numstat',BASE,HEAD)
     expected={f:[int(a),int(d)] for a,d,f in (s.split('\t',2) for s in ns.splitlines())}
     diff=git('diff','--no-ext-diff','--no-renames','--no-color','--diff-algorithm=myers','--unified=3',BASE,HEAD)
@@ -513,13 +614,13 @@ def manifest():
                 blocks.append((group,path,ranges,lines))
             elif lines:
                 blocks[-1][3].extend(lines)
-    check(counts==expected and len(counts)==117 and len(changes)==10454 and hunks==376,'Incomplete diff')
+    check(counts==expected and len(counts)==119 and len(changes)==11485 and hunks==396,'Incomplete diff')
     result=[]
     for j,(group,path,(minus,plus),lines) in enumerate(blocks,1):
         span=lambda nums: '-' if not nums else str(nums[0]) if len(nums)==1 else str(nums[0])+'–'+str(nums[-1])
         result.append(dict(id=f'B{j:03}',group=group,path=path,removed=len(minus),added=len(plus),
                            old=span(minus),new=span(plus),diff='\n'.join(lines)))
-    check(sum(b['removed'] for b in result)==2202 and sum(b['added'] for b in result)==8252,'Invalid totals')
+    check(sum(b['removed'] for b in result)==2349 and sum(b['added'] for b in result)==9136,'Invalid totals')
     return result
 
 def clean(t):
@@ -630,15 +731,15 @@ def publish(folder,blocks):
     check(len(notes)==len(blocks),'Missing review notes')
     run=f"https://github.com/{REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
     pr=f'https://github.com/{REPO}/pull/'
-    check(len(fixes)==97 and set(fixes)=={k for v in FIXES.values() for k in v},'Incomplete set of verdicts')
+    check(len(fixes)==123 and set(fixes)=={k for v in FIXES.values() for k in v},'Incomplete set of verdicts')
     lines=[f'### [Claude Code · revisão e testes]({run}) · PR #3 · \x60{HEAD[:7]}\x60',
-           f'**117 ficheiros, 8 252 linhas adicionadas e 2 202 removidas**. Os 376 trechos entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Cada grupo declarou ter avaliado todas as linhas e deu uma conclusão por bloco. Esta verificação de cobertura não garante ausência de falhas.',
+           f'**119 ficheiros, 9 136 linhas adicionadas e 2 349 removidas**. Os 396 trechos entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Cada grupo declarou ter avaliado todas as linhas e deu uma conclusão por bloco. Esta verificação de cobertura não garante ausência de falhas.',
            '### Possíveis regressões e outros pontos a confirmar']
     lines.extend(['- '+s for s in issues] or ['Sem problema adicional assinalado pelos revisores.'])
-    for prefix,title,link in [('F','44 pontos originais','2#issuecomment-8093050260'),('O','18 observações anteriores','3#issuecomment-8146133027'),('R','Riscos anteriores e cenários adicionais','3#issuecomment-8147582819'),('A','Outros pontos de 984139d','3#issuecomment-8148833412'),('T','Verificações adicionais e alterações mais recentes','3#issuecomment-8153077570')]:
+    for prefix,title,link in [('F','44 pontos originais','2#issuecomment-8093050260'),('O','18 observações anteriores','3#issuecomment-8146133027'),('R','Riscos anteriores e cenários adicionais','3#issuecomment-8147582819'),('A','Outros pontos de 984139d','3#issuecomment-8148833412'),('T','Verificações adicionais e alterações mais recentes','3#issuecomment-8153077570'),('H','26 hipóteses e lacunas de 3807111','3#issuecomment-8153570502')]:
         lines.extend(['### ['+title+']('+pr+link+')','\n'.join(fixes[k] for k in sorted(fixes) if k.startswith(prefix))])
     lines.extend(['### Ensaios iniciados por Claude Code',
-           'Os conjuntos de testes em Linux podem sobrepor-se. A lista com os resultados está nos [resumos da revisão]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52313260281).',
+           'Os conjuntos de testes em Linux podem sobrepor-se. A lista com os resultados está nos [resumos da revisão]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52361653229).',
            '| Grupo | Passaram | Falharam ou deram erro | Ignorados |\n|---|---:|---:|---:|\n'+'\n'.join(proof),
            '### Âmbito e limites','\n'.join(limits)])
     intro='\n\n'.join(lines)
