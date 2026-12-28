@@ -21,6 +21,28 @@ on:
             - develop
 
 jobs:
+    import-checkpoint:
+        name: Windows import checkpoint (PHP ${{ matrix.php }})
+        runs-on: windows-2022
+        timeout-minutes: 12
+        permissions:
+            contents: read
+        strategy:
+            fail-fast: false
+            matrix:
+                php: ['7.2', '7.3', '8.3']
+        steps:
+            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  persist-credentials: false
+            - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+              with:
+                  php-version: ${{ matrix.php }}
+                  extensions: pdo_sqlite
+                  coverage: none
+            - name: Check locking, commit and replay on Windows
+              run: php .github/claude-audit/import_checkpoint.php
+
     gallery-regressions:
         name: Gallery integration tests (phpBB 3.3.19)
         runs-on: ubuntu-latest

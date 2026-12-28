@@ -349,9 +349,12 @@ class main_module
 
 		if ($check_mode === 'entry')
 		{
-			foreach ($core_cleanup->unregistered_files() as $name => $file)
+			foreach ($core_cleanup->unregistered_files() as $key => $file)
 			{
-				$template->assign_block_vars('entryrow', array('FILE_NAME' => $name));
+				$template->assign_block_vars('entryrow', array(
+					'FILE_KEY'	=> $key,
+					'FILE_NAME'	=> $file['label'],
+				));
 			}
 		}
 

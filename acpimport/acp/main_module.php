@@ -124,7 +124,7 @@ class main_module
 		{
 			$template->assign_block_vars('imagerow', array(
 				'FILE_KEY'	=> $key,
-				'FILE_NAME'	=> $file['name'],
+				'FILE_NAME'	=> $file['label'],
 			));
 		}
 
@@ -151,7 +151,7 @@ class main_module
 		$files = array();
 		foreach (new \FilesystemIterator($directory) as $entry)
 		{
-			$extension = strtolower($entry->getExtension());
+			$extension = strtolower(rtrim($entry->getExtension()));
 			$extension = ($extension === 'jpeg') ? 'jpg' : $extension;
 			if (!in_array($extension, array('jpg', 'png', 'gif', 'webp'), true) || !$gallery_config->get('allow_' . $extension) ||
 				$entry->isLink() || !$entry->isFile())
@@ -159,12 +159,8 @@ class main_module
 				continue;
 			}
 
-			$file = $entry->getFilename();
-			$name = mb_check_encoding($file, 'UTF-8') ? $file : mb_convert_encoding($file, 'UTF-8', 'Windows-1252');
-			$name = utf8_normalize_nfc($name);
-			$display = utf8_htmlspecialchars($name);
-			$key = ($file === trim($name)) ? $display : bin2hex($file);
-			$files[$key] = array('name' => $display, 'path' => $entry->getPathname(), 'extension' => $extension);
+			$option = \phpbbgallery\core\file\file::filename_option($entry->getFilename());
+			$files[$option['key']] = $option + array('path' => $entry->getPathname(), 'extension' => $extension);
 		}
 		uksort($files, 'strnatcasecmp');
 		return $files;
@@ -201,7 +197,7 @@ class main_module
 
 		$directory = $gallery_url->path('import');
 		$path = $directory . $token . '.json';
-		if (!preg_match('/^[a-f0-9]{32}$/D', $token) || is_link($path) || !($fp = @fopen($path, 'rb')) ||
+		if (!preg_match('/^[a-f0-9]{32}$/D', $token) || is_link($path) || !($fp = @fopen($path, 'r+b')) ||
 			!flock($fp, LOCK_EX | LOCK_NB) || !is_file($path))
 		{
 			trigger_error($user->lang('MISSING_IMPORT_SCHEMA', $token . '.json') . adm_back_link($this->u_action), E_USER_WARNING);
@@ -255,12 +251,22 @@ class main_module
 
 			// Persist the next checkpoint before committing this group or removing any originals.
 			$next = $batch['images'] ? $this->create_import_schema($batch) : null;
-			$saved = $next !== false && $this->save_images($prepared, $batch, $path);
+			$saved = $next !== false && $this->save_images($prepared, $batch);
 		}
 		finally
 		{
+			if ($saved)
+			{
+				// Invalidate the committed batch while locked, even for requests that already opened it.
+				@ftruncate($fp, 0);
+			}
 			fclose($fp);
-			if (!$saved)
+			if ($saved)
+			{
+				// Windows may refuse to remove an open file.
+				@unlink($path);
+			}
+			else
 			{
 				foreach ($prepared as $data)
 				{
@@ -295,7 +301,7 @@ class main_module
 	}
 
 	/** Insert the prepared rows and account for them exactly once. */
-	private function save_images($prepared, $batch, $path)
+	private function save_images($prepared, $batch)
 	{
 		global $db, $table_prefix, $phpbb_container, $gallery_config, $gallery_album;
 
@@ -326,7 +332,8 @@ class main_module
 				$gallery_config->inc('num_images', count($prepared));
 				$gallery_album->update_info($batch['album_id']);
 			}
-			$success = $db->get_transaction() && @unlink($path) && $db->sql_transaction('commit');
+			// SQLite can also emit a PHP warning on a failed deferred constraint.
+			$success = $db->get_transaction() && @$db->sql_transaction('commit');
 			return $success;
 		}
 		finally

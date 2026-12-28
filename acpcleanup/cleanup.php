@@ -130,17 +130,14 @@ class cleanup
 		$files = array();
 		foreach (@scandir($directory) ?: array() as $file)
 		{
-			if (isset($registered[$file]) || !preg_match('/(?<!_wm)\.(?:webp|png|gif|jpe?g)\z/i', $file)
+			if (isset($registered[$file]) || !preg_match('/(?<!_wm)\.(?:webp|png|gif|jpe?g)\z/i', rtrim($file))
 				|| preg_match('/image_not_exist|not_authorised|no_hotlinking/', $file)
 				|| !is_file($directory . $file) || is_link($directory . $file))
 			{
 				continue;
 			}
-			$name = utf8_htmlspecialchars($file);
-			if ($name !== '' && $name === trim(utf8_normalize_nfc($name)))
-			{
-				$files[$name] = $file;
-			}
+			$option = \phpbbgallery\core\file\file::filename_option($file);
+			$files[$option['key']] = array('file' => $file, 'label' => $option['label']);
 		}
 		return $files;
 	}
@@ -149,7 +146,7 @@ class cleanup
 	 * Reserve the import name exclusively and verify the entire copy before
 	 * removing a source. Existing files and failed copies are never consumed.
 	 */
-	private function copy_to_import($source, $destination)
+	private function move_to_import($source, $destination)
 	{
 		$input = @fopen($source, 'rb');
 		if (!$input)
@@ -165,10 +162,25 @@ class cleanup
 
 		$stat = fstat($input);
 		$bytes = @stream_copy_to_stream($input, $output);
+		$copy = fstat($output);
 		fclose($input);
 		$closed = @fclose($output);
-		if (!$closed || !$stat || $bytes !== $stat['size'] || @filesize($destination) !== $bytes)
+		clearstatcache();
+		$current = @lstat($destination);
+		if (!$copy || !$current || $current['dev'] !== $copy['dev'] || $current['ino'] !== $copy['ino'])
 		{
+			return false;
+		}
+		// If the original disappeared, the new file may be the only copy left.
+		$original = @lstat($source);
+		if (!$original || !$stat || $original['dev'] !== $stat['dev'] || $original['ino'] !== $stat['ino'])
+		{
+			return false;
+		}
+		if (!$closed || $bytes !== $stat['size'] || $current['size'] !== $bytes ||
+			$original['size'] !== $bytes || $original['mtime'] !== $stat['mtime'] || !@unlink($source))
+		{
+			// Undo only our exclusive copy so the same move can be retried.
 			@unlink($destination);
 			return false;
 		}
@@ -185,13 +197,10 @@ class cleanup
 			{
 				continue;
 			}
-			$file = $files[$name];
+			$file = $files[$name]['file'];
 			$source = $this->url->path('upload') . $file;
-			if ($move_to_import && !$this->copy_to_import($source, $this->url->path('import') . $file))
-			{
-				continue;
-			}
-			if (@unlink($source))
+			$removed = $move_to_import ? $this->move_to_import($source, $this->url->path('import') . $file) : @unlink($source);
+			if ($removed)
 			{
 				$this->tool->delete_cache($file);
 				$deleted++;

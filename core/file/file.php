@@ -108,6 +108,25 @@ class file
 	}
 
 	/**
+	 * Map an on-disk filename to an ACP option. phpBB trims and normalises
+	 * submitted text. A hex key cannot collide with a name containing a dot.
+	 * Keep the disambiguating suffix out of imported photo titles.
+	 */
+	static public function filename_option($file)
+	{
+		$text = mb_check_encoding($file, 'UTF-8') ? $file : mb_convert_encoding($file, 'UTF-8', 'Windows-1252');
+		$text = trim(utf8_normalize_nfc($text));
+		$name = utf8_htmlspecialchars($text);
+		$stable = $text === $file && !preg_match('/[\r\n]|\xEF\xBB\xBF/', $file);
+
+		return array(
+			'key'	=> $stable ? $name : bin2hex($file),
+			'label'	=> $stable ? $name : $name . ' [' . rawurlencode($file) . ']',
+			'name'	=> $name,
+		);
+	}
+
+	/**
 	 * Get image mimetype by filename
 	 *
 	 * Only use this, if the image is secure. As we created all these images, they should be...

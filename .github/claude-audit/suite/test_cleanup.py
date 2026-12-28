@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 from lab import fresh, image, install
-from web import choices, confirm
+from web import choices, confirm, import_form, queue
 
 
 class CleanupTest(unittest.TestCase):
@@ -29,6 +29,74 @@ class CleanupTest(unittest.TestCase):
         self.assertEqual(self.f.status, 200)
         self.assertTrue(doc.xpath('//input[@name="confirm"]'))
         return doc
+
+    def test_failed_source_removal_undoes_only_our_copy_and_allows_retry(self):
+        f = self.f
+        source = f.source / 'retry.jpg'
+        destination = f.inbox / source.name
+        image(source)
+        data = source.read_bytes()
+
+        def move():
+            doc = self.request_delete(self.form('entry'), **{'entry[]': [source.name], 'move_to_import': 1})
+            return confirm(f, doc)
+
+        mode = f.source.stat().st_mode
+        try:
+            f.source.chmod(0o555)
+            self.assertTrue(move().xpath('//*[contains(@class,"errorbox")]'))
+        finally:
+            f.source.chmod(mode)
+        self.assertEqual(source.read_bytes(), data)
+        self.assertFalse(destination.exists())
+        self.assertFalse(move().xpath('//*[contains(@class,"errorbox")]'))
+        self.assertEqual(destination.read_bytes(), data)
+        self.assertFalse(source.exists())
+
+        # An unrelated file is still protected, even if it happens to be identical.
+        source.write_bytes(data)
+        self.assertTrue(move().xpath('//*[contains(@class,"errorbox")]'))
+        self.assertEqual(source.read_bytes(), data)
+        self.assertEqual(destination.read_bytes(), data)
+
+    def test_orphan_selection_preserves_exact_filename_bytes(self):
+        f = self.f
+        legacy = 'água.jpg'.encode('cp1252').decode('utf-8', 'surrogateescape')
+        names = ['água.jpg', 'a\u0301gua.jpg', ' água.jpg', 'água.jpg ', legacy]
+        originals = {}
+        for index, name in enumerate(names):
+            image(f.source / name, color=(index * 40, 100, 160))
+            originals[name] = (f.source / name).read_bytes()
+        form = self.form('entry')
+        keys = choices(form, 'entry')
+        self.assertEqual(len(set(keys)), len(names))
+        labels = form.xpath('//select[@id="entry"]/option/text()')
+        self.assertEqual(len(set(labels)), len(names))
+        self.assertIn('água.jpg', labels)
+        special = [key for key, label in zip(keys, labels) if label != 'água.jpg']
+        doc = self.request_delete(form, **{'entry[]': special, 'move_to_import': 1})
+        confirm(f, doc, False)
+        self.assertTrue(all((f.source / name).is_file() for name in names))
+        doc = self.request_delete(self.form('entry'), **{'entry[]': special, 'move_to_import': 1})
+        result = confirm(f, doc)
+        self.assertFalse(result.xpath('//*[contains(@class,"errorbox")]'))
+        self.assertEqual((f.source / names[0]).read_bytes(), originals[names[0]])
+        self.assertFalse((f.inbox / names[0]).exists())
+        for name in names[1:]:
+            self.assertFalse((f.source / name).exists())
+            self.assertEqual((f.inbox / name).read_bytes(), originals[name])
+
+        # All recovered files can be selected in the importer without renaming them.
+        f.role(system=-2)
+        form = import_form(f)
+        self.assertCountEqual(choices(form, 'images'), special)
+        self.assertEqual(len(set(form.xpath('//select[@id="images"]/option/text()'))), 4)
+        link, _ = queue(f, form, special)
+        f.visit(link)
+        self.assertEqual(f.status, 200)
+        self.assertEqual(f.value("SELECT COUNT(*) FROM g_gallery_images WHERE image_name='água'"), 4)
+        self.assertFalse(any((f.inbox / name).exists() for name in names))
+        self.assertEqual((f.source / names[0]).read_bytes(), originals[names[0]])
 
     def test_move_rechecks_files_and_never_replaces_destination(self):
         f = self.f

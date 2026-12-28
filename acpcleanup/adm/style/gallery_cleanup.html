@@ -26,7 +26,7 @@
 				{L_CHECK_ENTRY_EXPLAIN}
 			<!-- ELSE -->
 				<select id="entry" name="entry[]" multiple="multiple" size="10">
-					<!-- BEGIN entryrow --><option value="{entryrow.FILE_NAME}">{entryrow.FILE_NAME}</option><!-- END entryrow -->
+					<!-- BEGIN entryrow --><option value="{entryrow.FILE_KEY}">{entryrow.FILE_NAME}</option><!-- END entryrow -->
 				</select>
 				<!-- IF ACP_IMPORT_INSTALLED -->
 				<dd><input name="move_to_import" class="radio" type="checkbox" id="move_to_import" value="1"><label for="move_to_import">{L_MOVE_TO_IMPORT}</label>

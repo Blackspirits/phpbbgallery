@@ -26,6 +26,14 @@ class ImportTest(unittest.TestCase):
         cls.addClassCleanup(temp.cleanup)
         cls.template = install(Path(temp.name))
 
+        # SQLite foreign keys are per connection. Enable them on these disposable import boards.
+        driver = cls.template / 'phpbb/db/driver/sqlite3.php'
+        source = driver.read_text()
+        marker = '$this->dbo->busyTimeout(60000);'
+        if source.count(marker) != 1:
+            raise RuntimeError('Unexpected phpBB SQLite connection setup')
+        driver.write_text(source.replace(marker, marker + "$this->dbo->exec('PRAGMA foreign_keys=ON');"))
+
     def setUp(self):
         board = fresh(self.template, debug=True)
         self.f = board.__enter__()
@@ -131,6 +139,45 @@ class ImportTest(unittest.TestCase):
         finish = redirect(f.visit(link))
         f.visit(finish)
         self.assert_counts(11)
+
+    def test_failed_commit_keeps_the_same_checkpoint_and_counter_offset(self):
+        f = self.f
+        names = [f'photo{i}.jpg' for i in range(21)]
+        for name in names:
+            image(f.inbox / name)
+        doc = f.submit(import_form(f), **{'images[]': names, 'users_pega': '1',
+                       'image_name': 'Photo {NUM}', 'image_num': '7', 'submit': 'Submit'})
+        first = redirect(doc)
+        second = redirect(f.visit(first))
+        self.assert_counts(10)
+        before = {p.name: p.read_bytes() for p in f.inbox.iterdir() if p.is_file()}
+        self.assertEqual(len(list(f.inbox.glob('*.json'))), 1)
+        saved = set(f.source.iterdir())
+
+        # Deferred constraints allow every INSERT but reject the final COMMIT.
+        f.sql('CREATE TABLE permit (id INTEGER PRIMARY KEY)')
+        f.sql('CREATE TABLE pending (ref INTEGER REFERENCES permit(id) DEFERRABLE INITIALLY DEFERRED)')
+        f.sql('CREATE TRIGGER reject_commit AFTER INSERT ON g_gallery_images '
+              'BEGIN INSERT INTO pending (ref) VALUES (1); END')
+        doc = f.visit(second)
+        self.assertEqual(f.status, 200)
+        self.assertTrue(doc.xpath('//*[contains(@class,"errorbox")]'))
+        self.assertIsNone(redirect(doc))
+        self.assert_counts(10)
+        self.assertEqual(set(f.source.iterdir()), saved)
+        self.assertEqual({p.name: p.read_bytes() for p in f.inbox.iterdir() if p.is_file()}, before)
+
+        f.sql('DROP TRIGGER reject_commit')
+        third = redirect(f.visit(second))
+        self.assertTrue(third)
+        self.assert_counts(20)
+        f.visit(second)
+        self.assert_counts(20)
+        f.visit(third)
+        self.assert_counts(21)
+        titles = [r[0] for r in f.sql('SELECT image_name FROM g_gallery_images ORDER BY image_id')]
+        self.assertEqual(titles, [f'Photo {n}' for n in range(7, 28)])
+        self.assertEqual(list(f.inbox.glob('*.json')), [])
 
     def test_failed_insert_rolls_back_the_group_and_can_be_retried(self):
         f = self.f
