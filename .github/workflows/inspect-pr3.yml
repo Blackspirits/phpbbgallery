@@ -17,13 +17,28 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
               run: |
                   python3 - <<'PY'
-                  import json, re, subprocess
+                  import io, json, re, subprocess, zipfile
                   def query(route):
-                      return subprocess.check_output(['gh', 'api', 'repos/Blackspirits/phpbbgallery/actions/' + route], stderr=subprocess.DEVNULL)
-                  job = json.loads(query('jobs/161754047393'))
-                  assert job['run_id'] == 52302940174 and job['conclusion'] == 'failure'
-                  assert job['head_sha'] == '194a0b617acf112b38c6dff6907404eb146330c9'
+                      result = subprocess.run(['gh', 'api', 'repos/Blackspirits/phpbbgallery/actions/' + route], capture_output=True)
+                      if result.returncode:
+                          codes = re.findall(r'HTTP (\d+)', result.stderr.decode('utf-8', 'replace'))
+                          print('::notice::API response ' + route + ' status ' + str(codes))
+                          return b''
+                      return result.stdout
+                  info = query('jobs/161754047393')
+                  if info:
+                      job = json.loads(info)
+                      assert job['run_id'] == 52302940174 and job['conclusion'] == 'failure'
+                      assert job['head_sha'] == '194a0b617acf112b38c6dff6907404eb146330c9'
                   log = query('jobs/161754047393/logs').decode('utf-8', 'replace')
+                  if not log or 'Ran ' not in log:
+                      data = query('runs/52302940174/attempts/1/logs')
+                      if zipfile.is_zipfile(io.BytesIO(data)):
+                          with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                              for f in archive.namelist():
+                                  if 'Gallery integration tests' in f and f.endswith('.txt'):
+                                      log += archive.read(f).decode('utf-8', 'replace')
+                  print('::notice::Integration log bytes ' + str(len(log)) + ', tracebacks ' + str(log.count('Traceback')))
                   # Surface only test names and locations, never the raw log or user data.
                   cases = sorted(set(re.findall(r'(?:FAIL|ERROR): (test_[A-Za-z0-9_]{2,130}) ', log)))
                   frames = re.findall(r'File "(?:/[^"]*/)?(test_[A-Za-z0-9_]+[.]py|lab[.]py|web[.]py)", line (\d{1,5})', log)
@@ -37,5 +52,7 @@ jobs:
                       print('::notice::Numeric assertion ' + actual + ' != ' + expected)
                   for total in re.findall(r'Ran (\d{1,5}) tests? in ', log):
                       print('::notice::Cases executed ' + total)
+                  for file, line in re.findall(r'(?:test_|/)([a-z_]{1,35}[.]py)[:(](\d{1,5})', log)[-5:]:
+                      print('::notice::Location ' + file + ' line ' + line)
                   assert cases or frames
                   PY
