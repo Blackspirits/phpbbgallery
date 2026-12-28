@@ -214,18 +214,21 @@ class core_image_test extends core_base
 	{
 		$this->user->data['user_id'] = 2;
 		$this->gallery_config->set('num_images', 1);
-		$this->gallery_config->set('num_comments', 1);
+		$this->db->sql_query('UPDATE phpbb_gallery_images SET image_comments = 3 WHERE image_id = 1');
+		$this->gallery_config->set('num_comments', 3);
 		$this->image->lock_images(array(1), 1);
 		$this->image->lock_images(array(1), 1);
 		$this->assertEquals(1, $this->gallery_config->get('num_images'));
+		$this->assertEquals(3, $this->gallery_config->get('num_comments'));
 		$this->image->approve_images(array(1), 1);
-		$this->assertEquals(1, $this->gallery_config->get('num_comments'));
+		$this->assertEquals(3, $this->gallery_config->get('num_comments'));
 		$this->image->unapprove_images(array(1), 1);
 		$this->image->unapprove_images(array(1), 1);
 		$this->assertEquals(0, $this->gallery_config->get('num_images'));
+		$this->assertEquals(0, $this->gallery_config->get('num_comments'));
 		$this->image->lock_images(array(1), 1);
 		$this->assertEquals(1, $this->gallery_config->get('num_images'));
-		$this->assertEquals(1, $this->gallery_config->get('num_comments'));
+		$this->assertEquals(3, $this->gallery_config->get('num_comments'));
 	}
 
 	public function test_disapproval_notifies_each_distinct_author_in_an_album()

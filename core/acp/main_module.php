@@ -197,7 +197,11 @@ class main_module
 				));
 			}
 		}
-		if (!confirm_box(true))
+		$after = $request->variable('after', 0);
+		$end = $request->variable('end', 0);
+		$resume_stats = $action === 'stats' && $after > 0 && $after < $end &&
+			check_link_hash($request->variable('hash', ''), 'gallery_stats_' . $after . '_' . $end);
+		if (!$resume_stats && !confirm_box(true))
 		{
 			$confirm = false;
 			$album_id = 0;
@@ -365,41 +369,23 @@ class main_module
 						trigger_error($this->language->lang('NO_AUTH_OPERATION') . adm_back_link($this->u_action), E_USER_WARNING);
 					}
 
-					// Older uploads can have the pre-resize size even when it is non-zero.
-					$last_id = 0;
-					$locations = array('filesize_upload' => 'upload', 'filesize_medium' => 'medium', 'filesize_cache' => 'thumbnail');
-					do
+					if (!$resume_stats)
 					{
-						$sql = 'SELECT image_id, image_filename, filesize_upload, filesize_medium, filesize_cache
-							FROM ' . $images_table . '
-							WHERE image_id > ' . (int) $last_id . '
-							ORDER BY image_id ASC';
-						$result = $db->sql_query_limit($sql, 250);
-						$rows = $db->sql_fetchrowset($result);
+						$after = 0;
+						$result = $db->sql_query('SELECT MAX(image_id) AS last_id FROM ' . $images_table);
+						$end = (int) $db->sql_fetchfield('last_id');
 						$db->sql_freeresult($result);
-
-						foreach ($rows as $row)
-						{
-							$last_id = (int) $row['image_id'];
-							$changes = array();
-							foreach ($locations as $column => $location)
-							{
-								$bytes = @filesize($gallery_url->path($location) . $row['image_filename']);
-								if ($bytes !== false && $bytes !== (int) $row[$column])
-								{
-									$changes[$column] = $bytes;
-								}
-							}
-							if ($changes)
-							{
-								$sql = 'UPDATE ' . $images_table . '
-									SET ' . $db->sql_build_array('UPDATE', $changes) . '
-									WHERE image_id = ' . (int) $last_id;
-								$db->sql_query($sql);
-							}
-						}
 					}
-					while (count($rows) === 250);
+
+					$after = $this->resync_sizes($images_table, $after, $end);
+					if ($after < $end)
+					{
+						$url = $this->u_action . '&amp;action=stats&amp;after=' . $after . '&amp;end=' . $end .
+							'&amp;hash=' . generate_link_hash('gallery_stats_' . $after . '_' . $end);
+						$url = meta_refresh(0, $url);
+						trigger_error($this->language->lang('SYNC_IN_PROGRESS_EXPLAIN', $after, $end) .
+							' <a href="' . $url . '">' . $this->language->lang('CONTINUE') . '</a>');
+					}
 
 					redirect($this->u_action);
 				break;
@@ -583,5 +569,50 @@ class main_module
 			'S_FOUNDER'				=> ($user->data['user_type'] == USER_FOUNDER) ? true : false,
 			'U_ACTION'				=> $this->u_action,
 		));
+	}
+
+	/**
+	 * Repair even non-zero pre-resize sizes. Limit each request to one batch and
+	 * resume by ID so deletions during the scan cannot shift the next page.
+	 */
+	private function resync_sizes($images_table, $after, $end)
+	{
+		global $db, $gallery_url;
+
+		$sql = 'SELECT image_id, image_filename, filesize_upload, filesize_medium, filesize_cache
+			FROM ' . $images_table . '
+			WHERE image_id > ' . (int) $after . ' AND image_id <= ' . (int) $end . '
+			ORDER BY image_id ASC';
+		$result = $db->sql_query_limit($sql, 250);
+		$rows = $db->sql_fetchrowset($result);
+		$db->sql_freeresult($result);
+
+		$locations = array('filesize_upload' => 'upload', 'filesize_medium' => 'medium', 'filesize_cache' => 'thumbnail');
+		foreach ($rows as $row)
+		{
+			$after = (int) $row['image_id'];
+			$changes = array();
+			foreach ($locations as $column => $location)
+			{
+				$bytes = @filesize($gallery_url->path($location) . $row['image_filename']);
+				if ($bytes !== false && $bytes !== (int) $row[$column])
+				{
+					$changes[$column] = $bytes;
+				}
+			}
+			if ($changes)
+			{
+				$sql = 'UPDATE ' . $images_table . '
+					SET ' . $db->sql_build_array('UPDATE', $changes) . '
+					WHERE image_id = ' . (int) $after;
+				$db->sql_query($sql);
+			}
+			if (!still_on_time())
+			{
+				return $after;
+			}
+		}
+
+		return count($rows) < 250 ? $end : $after;
 	}
 }

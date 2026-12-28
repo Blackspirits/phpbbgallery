@@ -3,6 +3,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+from urllib.parse import urlsplit
 
 from lab import fresh, install, php
 from web import confirm, new_contest
@@ -57,8 +58,11 @@ class AlbumTests(unittest.TestCase):
             child = f.album('Child', parent=parent, left=2, right=3)
             key, path = f.photo(parent)
             f.login(acp=True)
-            f.submit(album_form(f, 'edit', parent), update='Submit', album_type=0,
-                     parent_id=child, type_action='delete')
+            doc = f.submit(album_form(f, 'edit', parent), update='Submit', album_type=0,
+                           parent_id=child, type_action='delete')
+            self.assertEqual(f.status, 200)
+            errors = doc.xpath('//*[contains(@class,"errorbox")]')
+            self.assertTrue(any('The album parent you selected is invalid' in e.text_content() for e in errors))
             self.assertTrue(path.is_file())
             self.assertEqual(f.value('SELECT image_album_id FROM g_gallery_images WHERE image_id=?', key), parent)
             self.assertEqual(f.value('SELECT album_type FROM g_gallery_albums WHERE album_id=?', parent), 1)
@@ -222,3 +226,87 @@ class AlbumTests(unittest.TestCase):
             self.assertTrue(path.is_file())
             self.assertEqual(f.value('SELECT image_album_id FROM g_gallery_images WHERE image_id=?', key), category)
             self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_albums WHERE album_id=?', category), 1)
+
+    def test_stats_repair_resumes_at_last_id_and_stops_at_initial_high_water_mark(self):
+        def next_page(doc):
+            url = doc.xpath('//meta[@http-equiv="refresh"]/@content')[0].split('url=', 1)[1]
+            self.assertIn(url, doc.xpath('//a/@href'))
+            # phpBB builds absolute links using the configured host, not the test server's port.
+            self.assertTrue(urlsplit(url).path.endswith('/adm/index.php'))
+            return 'adm/index.php?' + urlsplit(url).query
+
+        with fresh(self.template) as f:
+            album = f.album('Large')
+            for n in range(501):
+                _, path = f.photo(album, f'Photo{n}')
+            size = path.stat().st_size
+            f.sql('UPDATE g_gallery_images SET filesize_upload=17')
+            f.login(acp=True)
+            form = f.acp('core', 'overview').get_element_by_id('action_stats_form')
+            doc = confirm(f, f.submit(form, action_stats='Run'))
+            repaired = 'SELECT COUNT(*) FROM g_gallery_images WHERE filesize_upload=?'
+            self.assertEqual(f.status, 200)
+            self.assertEqual(f.value(repaired, size), 250)
+            resume = next_page(doc)
+            # A changed cursor requires fresh confirmation.
+            invalid = f.visit(resume.replace('after=250', 'after=251'))
+            self.assertTrue(invalid.xpath('//input[@name="confirm"]'))
+            self.assertEqual(f.value(repaired, size), 250)
+            later, _ = f.photo(album, 'New')
+            f.sql('UPDATE g_gallery_images SET filesize_upload=20 WHERE image_id=1')
+            doc = f.visit(resume)
+            self.assertEqual(f.value(repaired, size), 499)
+            doc = f.visit(next_page(doc))
+            self.assertEqual(f.status, 200)
+            self.assertTrue(doc.xpath('//form[@id="action_stats_form"]'))
+            self.assertEqual(f.value(repaired, size), 500)
+            self.assertEqual(f.value('SELECT filesize_upload FROM g_gallery_images WHERE image_id=1'), 20)
+            self.assertEqual(f.value('SELECT filesize_upload FROM g_gallery_images WHERE image_id=?', later), 0)
+
+    def test_upgrade_recounts_old_locked_photos_before_removing_one(self):
+        with fresh(self.template) as f:
+            php(f.board, 'bin/phpbbcli.php', 'extension:disable', '-n', 'phpbbgallery/core')
+            # Model a board upgraded from the last migration before the counter fix.
+            f.sql("DELETE FROM g_migrations WHERE migration_name LIKE '%recount_visible_images'")
+            f.sql('DROP INDEX g_gallery_images_uid')
+            album = f.album('Existing')
+            f.photo(album, 'Approved')
+            locked, path = f.photo(album, 'Locked', status=2)
+            f.photo(album, 'Pending', status=0)
+            f.photo(album, 'Unfinished', status=3)
+            f.photo(album, 'Other', author=3, status=2)
+            f.sql('UPDATE g_gallery_images SET image_comments=2')
+            f.sql("""INSERT OR REPLACE INTO g_gallery_users(user_id,user_permissions,user_images,watch_own)
+                     VALUES(2,'',1,1)""")
+            f.config('num_images', 1)
+            f.config('num_comments', 2)
+            php(f.board, 'bin/phpbbcli.php', 'extension:enable', '-n', 'phpbbgallery/core')
+            self.assertEqual(f.value("SELECT COUNT(*) FROM sqlite_master WHERE name='g_gallery_images_uid'"), 1)
+            credits = 'SELECT user_images,watch_own FROM g_gallery_users WHERE user_id=?'
+            self.assertEqual(f.sql(credits, 2).fetchone(), (2, 1))
+            self.assertEqual(f.value(credits, 3), 1)
+            self.assertEqual((setting(f, 'num_images'), setting(f, 'num_comments')), ('3', '6'))
+            php(f.board, '-r', """
+                define('IN_PHPBB', true);
+                $phpbb_root_path = './';
+                $phpEx = 'php';
+                require 'common.php';
+                $phpbb_container->get('phpbbgallery.core.image')->delete_images(array((int) $argv[1]), array(), false);
+            """, str(locked))
+            self.assertFalse(path.exists())
+            self.assertEqual(f.sql(credits, 2).fetchone(), (1, 1))
+            self.assertEqual((setting(f, 'num_images'), setting(f, 'num_comments')), ('2', '4'))
+
+    def test_personal_gallery_count_follows_list_permission(self):
+        with fresh(self.template) as f:
+            f.config('pegas_index_album', 0)
+            f.role(system=-3)
+            f.login()
+            for allowed in (0, 1, 0):
+                f.sql('UPDATE g_gallery_roles SET a_list=?', allowed)
+                f.sql("UPDATE g_gallery_users SET user_permissions='' WHERE user_id=2")
+                f.purge()
+                doc = f.visit('app.php/gallery')
+                self.assertEqual(f.status, 200)
+                links = doc.xpath('//a[@class="forumtitle" and contains(@href,"gallery/users")]')
+                self.assertEqual([link.text_content() for link in links], ['Total personal galleries: 0'] if allowed else [])

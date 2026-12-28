@@ -139,7 +139,6 @@ class phpbbgallery_alpha_test extends phpbbgallery_base
 
 		$crawler = self::request('GET', 'app.php/gallery');
 		$this->assertStringContainsString($this->lang('NO_ALBUMS'), $crawler->text());
-		$this->assertCount(0, $crawler->filter('a.forumtitle[href*="gallery/users"]'));
 
 		$crawler = self::request('GET', 'app.php/gallery/users');
 		$this->assertContainsLang('PERSONAL_ALBUMS', $crawler->filter('title')->text());
@@ -762,6 +761,12 @@ class phpbbgallery_alpha_test extends phpbbgallery_base
 		$form->setValues($data);
 		$crawler = self::submit($form);
 		$this->assertContainsLang('PERMISSIONS_STORED', $crawler->text());
+
+		// The personal galleries count requires a_list on other members' personal albums.
+		$crawler = self::request('GET', 'app.php/gallery');
+		$link = $crawler->filter('a.forumtitle[href*="gallery/users"]');
+		$this->assertCount(1, $link);
+		$this->assertSame(strip_tags($this->lang['TOTAL_PEGAS_SPRINTF'][0]), $link->text());
 
 		// Now let's set for registered users
 		$crawler = self::request('GET', 'adm/index.php?i=-phpbbgallery-core-acp-permissions_module&mode=manage&sid='  . $this->sid);
