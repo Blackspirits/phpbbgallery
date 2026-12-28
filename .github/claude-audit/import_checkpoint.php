@@ -9,7 +9,7 @@ require dirname(__DIR__, 2) . '/acpcleanup/cleanup.php';
 define('USERS_TABLE', 'users');
 define('CONFIG_TEXT_TABLE', 'config_text');
 
-$blocked = false;
+$block_truncate = $block_unlink = false;
 
 function adm_back_link($uri)
 {
@@ -118,10 +118,11 @@ $module = new \phpbbgallery\acpimport\acp\main_module();
 $module->u_action = '';
 $create = new ReflectionMethod($module, 'create_import_schema');
 $create->setAccessible(true);
-$token = $create->invoke($module, [
+$batch = [
 	'album_id' => 1, 'user_id' => 2, 'images' => [], 'errors' => [], 'num_offset' => 0,
 	'done_images' => 0, 'filename' => true, 'image_name' => '', 'start_time' => time(),
-]);
+];
+$token = $create->invoke($module, $batch);
 $path = $db->folder . $token . '.json';
 $source = $db->folder . 'source.jpg';
 $destination = $db->folder . 'destination.jpg';
@@ -149,14 +150,14 @@ try
 	}
 	// Keep a readable checkpoint by forcing both invalidation attempts to fail.
 	$contents = file_get_contents($path);
-	$blocked = true;
+	$block_truncate = $block_unlink = true;
 	process_checkpoint($module, $token, 'IMPORT_FINISHED');
 	if (file_get_contents($path) !== $contents || $db->commits !== 1 ||
 		(int) $db->conn->query('SELECT COUNT(*) FROM config_text')->fetchColumn() !== 1)
 	{
 		throw new RuntimeException('An active checkpoint must keep its committed receipt');
 	}
-	$blocked = false;
+	$block_truncate = $block_unlink = false;
 	process_checkpoint($module, $token, 'IMPORT_FINISHED');
 	clearstatcache();
 	if (is_file($path) || $db->commits !== 1 || $db->conn->query('SELECT COUNT(*) FROM config_text')->fetchColumn())
@@ -164,6 +165,29 @@ try
 		throw new RuntimeException('Checkpoint was not consumed once');
 	}
 	process_checkpoint($module, $token, 'MISSING_IMPORT_SCHEMA');
+	// Either operation is sufficient on its own to make replay impossible.
+	foreach ([true, false] as $block_truncate)
+	{
+		$block_unlink = !$block_truncate;
+		$token = $create->invoke($module, $batch);
+		$path = $db->folder . $token . '.json';
+		$commits = $db->commits;
+		process_checkpoint($module, $token, 'IMPORT_FINISHED');
+		clearstatcache();
+		if ($block_unlink ? file_get_contents($path) !== '' : is_file($path))
+		{
+			throw new RuntimeException('Checkpoint must be empty or absent after one successful operation');
+		}
+		process_checkpoint($module, $token, 'MISSING_IMPORT_SCHEMA');
+		if ($db->commits !== $commits + 1 || $db->conn->query('SELECT COUNT(*) FROM config_text')->fetchColumn())
+		{
+			throw new RuntimeException('Single invalidation failure committed twice or leaked a receipt');
+		}
+		if (is_file($path))
+		{
+			unlink($path);
+		}
+	}
 	echo PHP_VERSION . ' ' . PHP_OS . " checkpoint committed once, replay refused\n";
 
 	// File identity checks have to work with Windows file handles as well.

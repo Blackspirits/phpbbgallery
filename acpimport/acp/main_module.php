@@ -204,11 +204,14 @@ class main_module
 			$path = $directory . $token . '.' . $phpEx;
 			$log = $directory . $token . '_errors.' . $phpEx;
 		}
-		if (!$valid || is_link($path) || !is_file($path) || !($fp = @fopen($path, 'r+b')))
+		// A valid token with no file may still have a receipt if the previous
+		// request stopped between removing the checkpoint and deleting its receipt.
+		$fp = null;
+		if (!$valid || is_link($path) || (file_exists($path) && (!is_file($path) || !($fp = @fopen($path, 'r+b')))))
 		{
 			trigger_error($user->lang('MISSING_IMPORT_SCHEMA', $token . '.json') . adm_back_link($this->u_action), E_USER_WARNING);
 		}
-		if (!flock($fp, LOCK_EX | LOCK_NB, $busy))
+		if ($fp && !flock($fp, LOCK_EX | LOCK_NB, $busy))
 		{
 			fclose($fp);
 			trigger_error($user->lang($busy ? 'IMPORT_IN_PROGRESS' : 'IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
@@ -219,28 +222,37 @@ class main_module
 		$receipt_key = 'phpbbgallery_import_' . $token;
 		try
 		{
-			$contents = stream_get_contents($fp);
-			if ($contents === '')
-			{
-				trigger_error($user->lang('MISSING_IMPORT_SCHEMA', basename($path)) . adm_back_link($this->u_action), E_USER_WARNING);
-			}
-			$files = $this->import_files();
-			$batch = $legacy ? legacy_import::read($contents, $token, $log, $files) : json_decode($contents, true);
-			if (!is_writable($directory) || !isset($batch['album_id'], $batch['user_id'], $batch['start_time'], $batch['num_offset'],
-				$batch['done_images'], $batch['image_name'], $batch['filename'], $batch['images'], $batch['errors']) ||
-				!is_array($batch['images']) || !is_array($batch['errors']))
-			{
-				trigger_error($user->lang('IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
-			}
-
+			$contents = $fp ? stream_get_contents($fp) : '';
 			$sql = 'SELECT config_value FROM ' . CONFIG_TEXT_TABLE . "
 				WHERE config_name = '$receipt_key'";
 			$result = $db->sql_query($sql);
 			$row = $db->sql_fetchrow($result);
 			$db->sql_freeresult($result);
 
-			$keys = array_splice($batch['images'], 0, 10);
 			$pending = $row && preg_match('/^pending:([a-f0-9]{32})$/D', $row['config_value'], $match);
+			$files = $keys = array();
+			if ($contents !== '')
+			{
+				$files = $this->import_files();
+				$batch = $legacy ? legacy_import::read($contents, $token, $log, $files, $ambiguous) : json_decode($contents, true);
+				if (!empty($ambiguous))
+				{
+					trigger_error($user->lang('IMPORT_AMBIGUOUS_FILENAME', $ambiguous) . adm_back_link($this->u_action), E_USER_WARNING);
+				}
+				if (!is_writable($directory) || !isset($batch['album_id'], $batch['user_id'], $batch['start_time'], $batch['num_offset'],
+					$batch['done_images'], $batch['image_name'], $batch['filename'], $batch['images'], $batch['errors']) ||
+					!is_array($batch['images']) || !is_array($batch['errors']))
+				{
+					trigger_error($user->lang('IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
+				}
+				$keys = array_splice($batch['images'], 0, 10);
+			}
+			else if (!$row || $pending)
+			{
+				// An absent or truncated checkpoint can never start or reclaim an attempt.
+				trigger_error($user->lang('MISSING_IMPORT_SCHEMA', basename($path)) . adm_back_link($this->u_action), E_USER_WARNING);
+			}
+
 			if (!$row || $pending)
 			{
 				$receipt = $this->import_group($receipt_key, $batch, $keys, $files, $pending ? $match[1] : '', $fp);
@@ -260,8 +272,13 @@ class main_module
 				trigger_error($user->lang('IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
 			}
 
-			$batch['done_images'] += count($receipt['originals']);
-			$batch['errors'] = array_merge($batch['errors'], $receipt['errors']);
+			// Earlier receipts contained only the delta for this group.
+			if (!isset($receipt['done_images'], $receipt['remaining']))
+			{
+				$receipt['done_images'] = ($batch['done_images'] ?? 0) + count($receipt['originals']);
+				$receipt['remaining'] = count($batch['images'] ?? array());
+				$receipt['errors'] = array_merge($batch['errors'] ?? array(), $receipt['errors']);
+			}
 			$next = $receipt['next'];
 			// A different photo may now occupy the same import path.
 			foreach ($receipt['originals'] as $key => $original)
@@ -274,15 +291,18 @@ class main_module
 				}
 			}
 			// Invalidate under lock for callers that already opened this checkpoint.
-			$invalidated = @ftruncate($fp, 0);
+			$invalidated = $contents === '' || @ftruncate($fp, 0);
 		}
 		finally
 		{
-			fclose($fp);
+			if ($fp)
+			{
+				fclose($fp);
+			}
 		}
 		// Windows may refuse to remove an open file. If both operations failed,
 		// retain the receipt so even a readable checkpoint cannot repeat this group.
-		if (@unlink($path) || $invalidated)
+		if (($fp !== null && @unlink($path)) || $invalidated)
 		{
 			if ($legacy && !is_link($log))
 			{
@@ -296,13 +316,13 @@ class main_module
 		if ($next)
 		{
 			meta_refresh(1, $this->u_action . "&amp;import_schema=$next");
-			trigger_error($user->lang('IMPORT_DEBUG_MES', $batch['done_images'], count($batch['images'])));
+			trigger_error($user->lang('IMPORT_DEBUG_MES', $receipt['done_images'], $receipt['remaining']));
 		}
-		if ($batch['errors'])
+		if ($receipt['errors'])
 		{
-			trigger_error($user->lang('IMPORT_FINISHED_ERRORS', $batch['done_images']) . implode('<br />', $batch['errors']) . adm_back_link($this->u_action), E_USER_WARNING);
+			trigger_error($user->lang('IMPORT_FINISHED_ERRORS', $receipt['done_images']) . implode('<br />', $receipt['errors']) . adm_back_link($this->u_action), E_USER_WARNING);
 		}
-		trigger_error($user->lang('IMPORT_FINISHED', $batch['done_images']) . adm_back_link($this->u_action));
+		trigger_error($user->lang('IMPORT_FINISHED', $receipt['done_images']) . adm_back_link($this->u_action));
 	}
 
 	/** Decode a normalisation-safe key for display only, never for a filesystem lookup. */
@@ -331,7 +351,6 @@ class main_module
 			return null;
 		}
 		$prepared = $originals = array();
-		$error_offset = count($batch['errors']);
 		$next = '';
 		$saved = false;
 		try
@@ -375,12 +394,16 @@ class main_module
 				$batch['done_images']++;
 			}
 
-			// Only the delta for these ten files belongs in the receipt.
+			// Keep enough information to display the result even if the old
+			// checkpoint is gone. Earlier errors travel in the next checkpoint
+			// until the final group, when they belong in the receipt instead.
 			$next = $batch['images'] ? $this->create_import_schema($batch, $this->attempt_name($attempt, 'next')) : '';
 			$receipt = array(
-				'next'		=> $next,
-				'originals'	=> $originals,
-				'errors'	=> array_slice($batch['errors'], $error_offset),
+				'next'			=> $next,
+				'originals'		=> $originals,
+				'done_images'	=> $batch['done_images'],
+				'remaining'		=> count($batch['images']),
+				'errors'		=> $next ? array() : $batch['errors'],
 			);
 			if ($next === false)
 			{
@@ -524,7 +547,15 @@ class main_module
 				$gallery_album->update_info($batch['album_id']);
 			}
 			// SQLite can also emit a PHP warning on a failed deferred constraint.
-			$success = $db->get_transaction() && @$db->sql_transaction('commit');
+			try
+			{
+				$success = $db->get_transaction() && @$db->sql_transaction('commit');
+			}
+			catch (\Exception $e)
+			{
+				// The driver may throw after the server has already committed.
+				return null;
+			}
 			if (!$success)
 			{
 				// A lost reply can mean COMMIT succeeded. Only the original

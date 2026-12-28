@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from http.client import RemoteDisconnected
+import json
 from pathlib import Path
 import socket
 import tempfile
@@ -36,6 +37,10 @@ class RecoveryTest(unittest.TestCase):
                 {
                     return false;
                 }
+                if ($signal === 'exception')
+                {
+                    throw new \\RuntimeException('Lost the COMMIT reply');
+                }
                 exit;
             }
             return $ok;
@@ -68,7 +73,8 @@ class RecoveryTest(unittest.TestCase):
         stop = f.board / 'stop-after-commit'
         stop.write_text(signal)
         response = f.request(link).read()
-        if signal == 'lost-reply':
+        if signal in ('lost-reply', 'exception'):
+            self.assertEqual(f.status, 200)
             self.assertIn(b'Reload this page', response)
             self.assertNotIn(b'Could not save the import', response)
         self.assertFalse(stop.exists())
@@ -136,6 +142,92 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual(list(f.inbox.glob('*.json')), [])
         self.assertFalse(any((f.inbox / name).exists() for name in names))
 
+    def test_lost_commit_reply_for_the_last_group(self):
+        self.unconfirmed_final_group('lost-reply')
+
+    def test_exception_after_commit_for_the_last_group(self):
+        self.unconfirmed_final_group('exception')
+
+    def unconfirmed_final_group(self, signal):
+        f = self.f
+        link = self.interrupt(['single.jpg'], signal=signal)
+        saved = f.source / f.value('SELECT image_filename FROM g_gallery_images')
+        self.assertTrue(saved.exists())
+        doc = f.visit(link)
+        self.assertEqual(f.status, 200)
+        self.assertIsNone(redirect(doc))
+        self.assertFalse(doc.xpath('//*[contains(@class,"errorbox")]'))
+        self.assertFalse((f.inbox / 'single.jpg').exists())
+        self.assertTrue(saved.exists())
+        self.counts(1)
+        self.assertEqual(f.value("SELECT COUNT(*) FROM g_config_text WHERE config_name LIKE 'phpbbgallery_import_%'"), 0)
+
+    def test_interruption_after_removing_checkpoint_resumes_next_group(self):
+        self.interrupt_cleanup(final=False)
+
+    def test_interruption_after_truncation_reports_total_and_earlier_errors(self):
+        self.interrupt_cleanup(final=True)
+
+    def interrupt_cleanup(self, final):
+        f = self.f
+        names = ['wrong.jpg'] + [f'photo{i}.jpg' for i in range(11)]
+        for name in names:
+            image(f.inbox / name, fmt='PNG' if name == 'wrong.jpg' else 'JPEG')
+        link, _ = queue(f, import_form(f), names)
+        if final:
+            link = redirect(f.visit(link))
+            self.counts(9)
+            # Simulate a filesystem where the truncated file cannot be unlinked.
+            module = f.board / 'ext/phpbbgallery/acpimport/acp/main_module.php'
+            module.write_text(module.read_text() + """
+                function unlink($path) {
+                    return str_ends_with($path, '.json') ? false : \\unlink($path);
+                }
+            """)
+        checkpoint, = f.inbox.glob('*.json')
+        key = 'phpbbgallery_import_' + checkpoint.stem
+        driver = f.board / 'phpbb/db/driver/sqlite3.php'
+        marker = '$this->last_query_text = $query;'
+        driver.write_text(driver.read_text().replace(marker, marker + """
+            $stop = dirname(__DIR__, 3) . '/stop-receipt';
+            if (is_file($stop) && str_starts_with($query, 'DELETE FROM g_config_text') &&
+                str_contains($query, 'phpbbgallery_import_') && !str_contains($query, 'pending:')) {
+                unlink($stop);
+                exit('Stopped before receipt deletion');
+            }
+        """))
+        (f.board / 'stop-receipt').touch()
+        with server(f.board, debug=True) as (base, logs):
+            other = Forum(f.board, base, logs)
+            self.addCleanup(other.db.close)
+            for cookie in f.cookies.cookiejar:
+                other.cookies.cookiejar.set_cookie(cookie)
+            self.assertIn(b'Stopped before receipt deletion', other.request(link).read()[:100])
+        if final:
+            self.assertEqual(checkpoint.read_bytes(), b'')
+        else:
+            self.assertFalse(checkpoint.exists())
+        receipt = json.loads(f.value('SELECT config_value FROM g_config_text WHERE config_name=?', key))
+        self.counts(11 if final else 9)
+        saved = set(f.source.iterdir())
+        # A new arrival at a consumed path must not be deleted on recovery.
+        replacement = f.inbox / names[1]
+        image(replacement, 'blue')
+        doc = f.visit(link)
+        self.assertEqual(f.status, 200)
+        self.assertEqual(set(f.source.iterdir()), saved)
+        self.assertTrue(replacement.exists())
+        self.assertEqual(f.value('SELECT COUNT(*) FROM g_config_text WHERE config_name=?', key), 0)
+        self.assertIn('could not be found', f.visit(link).text_content())
+        if not final:
+            self.assertIn(receipt['next'], redirect(doc))
+            self.assertIn('9 images imported', doc.text_content())
+            doc = f.visit(redirect(doc))
+        self.assertIsNone(redirect(doc))
+        self.assertIn('11 images', doc.text_content())
+        self.assertIn('wrong.jpg', doc.text_content())
+        self.counts(11)
+
     def test_unavailable_receipt_rolls_back_before_consuming_files(self):
         f = self.f
         original = f.inbox / 'photo.jpg'
@@ -167,7 +259,7 @@ class RecoveryTest(unittest.TestCase):
         progress.unlink()
         progress = f.inbox / (token + '.php')
         errors = f.inbox / (token + '_errors.php')
-        errors.write_text('Previous error <sample>')
+        errors.write_text('Previous error <sample>\r\nThe file-type of “<strong>bad\nname.jpg</strong>“ does not match the mime-type (image/png).\r\n')
         legacy_name = f.inbox / 'caf\udce9.jpg'
         image(legacy_name)
         entries = ''.join("\t'" + name.replace("'", '{' + token + '}') + "',\n" for name in names)
@@ -201,17 +293,35 @@ $images = array(
         self.assertTrue(errors.exists())
         progress.write_text(legacy)
         # Ambiguous labels must not lead to either variant being removed.
-        self.assertTrue(f.visit(link).xpath('//*[contains(@class,"errorbox")]'))
+        error = f.visit(link).xpath('//*[contains(@class,"errorbox")]')[0].text_content()
+        self.assertIn('café.jpg', error)
+        self.assertIn('Move', error)
+        self.assertIn('reload', error)
         self.counts(0)
         self.assertTrue(legacy_name.exists())
+        self.assertTrue((f.inbox / 'café.jpg').exists())
         (f.inbox / 'café.jpg').unlink()
+        # Never follow a legacy log symlink, including a dangling one.
+        actual = f.board / 'saved-log'
+        errors.rename(actual)
+        errors.symlink_to(actual)
+        self.assertTrue(f.visit(link).xpath('//*[contains(@class,"errorbox")]'))
+        self.assertTrue(errors.is_symlink() and actual.exists())
+        self.counts(0)
+        actual.rename(f.board / 'stored-log')
+        self.assertTrue(f.visit(link).xpath('//*[contains(@class,"errorbox")]'))
+        self.assertTrue(errors.is_symlink())
+        self.counts(0)
+        errors.unlink()
+        (f.board / 'stored-log').rename(errors)
         second = redirect(f.visit(link))
         self.assertTrue(second)
         self.counts(10)
         self.assertFalse(progress.exists() or errors.exists())
         doc = f.visit(second)
         self.assertIn('Previous error <sample>', doc.text_content())
-        self.assertIn('20 images', doc.text_content())
+        self.assertIn('name.jpg</strong>', doc.text_content())
+        self.assertIn('19 images', doc.text_content())
         self.assertFalse(legacy_name.exists())
         self.counts(11)
         self.assertEqual([r[0] for r in f.sql('SELECT image_name FROM g_gallery_images ORDER BY image_id')],

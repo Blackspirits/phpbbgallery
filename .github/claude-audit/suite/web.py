@@ -201,8 +201,9 @@ def invalid_file(f):
     image(f.inbox / 'sample.jpg', fmt='PNG')
     before = set(f.source.iterdir())
     link, _ = queue(f, import_form(f), ['sample.jpg'])
-    if link:
-        f.visit(link)
+    require(link)
+    f.visit(link)
+    require(f.status == 200)
     extra = [Image.open(p).format for p in set(f.source.iterdir()) - before if p.is_file()]
     count = f.value('SELECT COUNT(*) FROM g_gallery_images')
     yield 'rejected', f'PNG com nome sample.jpg. Entrada preservada? {yes((f.inbox / "sample.jpg").exists())}. Novos ficheiros {extra}, registos {count}.'

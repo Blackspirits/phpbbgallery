@@ -4,12 +4,12 @@ namespace phpbbgallery\acpimport\acp;
 
 function ftruncate($handle, $size)
 {
-	global $blocked;
-	return $blocked ? false : \ftruncate($handle, $size);
+	global $block_truncate;
+	return $block_truncate ? false : \ftruncate($handle, $size);
 }
 
 function unlink($path)
 {
-	global $blocked;
-	return $blocked ? false : \unlink($path);
+	global $block_unlink;
+	return $block_unlink ? false : \unlink($path);
 }

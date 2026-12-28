@@ -11,8 +11,9 @@ namespace phpbbgallery\acpimport\acp;
 /** Read the literal format written by 3.4.3. Never include a file from the import directory. */
 class legacy_import
 {
-	static public function read($contents, $token, $log, $files)
+	static public function read($contents, $token, $log, $files, &$ambiguous = null)
 	{
+		$ambiguous = null;
 		$lines = explode("\n", str_replace("\r\n", "\n", $contents));
 		if (array_splice($lines, 0, 7) !== array('<?php', '', "if (!defined('IN_PHPBB'))", '{', "\texit;", '}', '') ||
 			array_splice($lines, -3) !== array(');', '', '?>'))
@@ -70,21 +71,29 @@ class legacy_import
 				$key = $aliases[$option['name']];
 				if ($key === false)
 				{
+					$ambiguous = $option['name'];
 					return false;
 				}
 			}
 			$batch['images'][] = $key;
 		}
+		if (is_link($log))
+		{
+			return false;
+		}
 		if (is_file($log))
 		{
-			if (is_link($log) || ($errors = @file_get_contents($log)) === false)
+			if (($errors = @file_get_contents($log)) === false)
 			{
 				return false;
 			}
 			// Old done_images included failures. Retain its numbering and time
-			// offsets, but report only successful imports in the new batch.
-			$batch['errors'] = explode("\n", utf8_htmlspecialchars($errors));
-			$failed = min(count($batch['errors']), $batch['done_images']);
+			// offsets. The mismatch message enclosed the filename in <strong>,
+			// so a newline within that name does not start another error.
+			$errors = rtrim(str_replace("\r\n", "\n", $errors), "\n");
+			$messages = preg_replace('#<strong>.*?</strong>#s', '', $errors);
+			$batch['errors'] = $errors === '' ? array() : explode("\n", utf8_htmlspecialchars($errors));
+			$failed = $errors === '' ? 0 : min(1 + substr_count($messages, "\n"), $batch['done_images']);
 			$batch['done_images'] -= $failed;
 			$batch['num_offset'] += $failed;
 			$batch['start_time'] += $failed;
