@@ -41,6 +41,7 @@ $lang = array_merge($lang, [
 	'IMPORT_USER_EXP'				=> 'You can add the images to another user here.',
 	'IMPORT_USERS_PEGA'				=> 'Upload to users personal gallery.',
 
+	'IMPORT_CHECK_STATUS'			=> 'The database did not confirm the import. Reload this page to check the batch and resume safely.',
 	'IMPORT_IN_PROGRESS'			=> 'This import batch is already being processed.',
 	'MISSING_IMPORT_SCHEMA'			=> 'The specified import-schema (%s) could not be found.',
 

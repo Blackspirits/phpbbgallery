@@ -1,12 +1,15 @@
 <?php
 /**
  * Exercise the real checkpoint and file move on Windows without a phpBB installation.
- * No photos are needed to reproduce the locked-file failure on PHP 7.2.
+ * Force the locked-file failure results independently of the host filesystem.
  */
+require __DIR__ . '/checkpoint_io.php';
 require dirname(__DIR__, 2) . '/acpimport/acp/main_module.php';
 require dirname(__DIR__, 2) . '/acpcleanup/cleanup.php';
 define('USERS_TABLE', 'users');
 define('CONFIG_TEXT_TABLE', 'config_text');
+
+$blocked = false;
 
 function adm_back_link($uri)
 {
@@ -144,6 +147,16 @@ try
 	{
 		fclose($fp);
 	}
+	// Keep a readable checkpoint by forcing both invalidation attempts to fail.
+	$contents = file_get_contents($path);
+	$blocked = true;
+	process_checkpoint($module, $token, 'IMPORT_FINISHED');
+	if (file_get_contents($path) !== $contents || $db->commits !== 1 ||
+		(int) $db->conn->query('SELECT COUNT(*) FROM config_text')->fetchColumn() !== 1)
+	{
+		throw new RuntimeException('An active checkpoint must keep its committed receipt');
+	}
+	$blocked = false;
 	process_checkpoint($module, $token, 'IMPORT_FINISHED');
 	clearstatcache();
 	if (is_file($path) || $db->commits !== 1 || $db->conn->query('SELECT COUNT(*) FROM config_text')->fetchColumn())
@@ -158,14 +171,15 @@ try
 	$move = $cleanup->getMethod('move_to_import');
 	$move->setAccessible(true);
 	$service = $cleanup->newInstanceWithoutConstructor();
+	$changed = false;
 	file_put_contents($source, 'contents');
-	if (!$move->invoke($service, $source, $destination)
+	if (!$move->invokeArgs($service, [$source, $destination, &$changed])
 		|| file_exists($source) || file_get_contents($destination) !== 'contents')
 	{
 		throw new RuntimeException('Could not move an orphan file to the import folder');
 	}
 	file_put_contents($source, 'different');
-	if ($move->invoke($service, $source, $destination)
+	if ($move->invokeArgs($service, [$source, $destination, &$changed])
 		|| file_get_contents($source) !== 'different' || file_get_contents($destination) !== 'contents')
 	{
 		throw new RuntimeException('An existing import destination must be preserved');

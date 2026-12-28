@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from PIL import Image
 
-from lab import Forum, fresh, image, install, server
+from lab import denied_access, Forum, fresh, image, install, server
 from web import choices, colour, import_form, queue
 
 
@@ -191,19 +191,14 @@ class ImportTest(unittest.TestCase):
         names = [f'{n}.jpg' for n in range(11)]
         for name in names:
             image(f.inbox / name)
-        mode = f.inbox.stat().st_mode
-        try:
-            f.inbox.chmod(0o555)
+        with denied_access(f.inbox):
             self.assertEqual(queue(f, import_form(f), names), (None, False))
             self.assertEqual(f.status, 200)
-            f.inbox.chmod(mode)
-            link, _ = queue(f, import_form(f), names)
-            f.inbox.chmod(0o555)
+        link, _ = queue(f, import_form(f), names)
+        with denied_access(f.inbox):
             self.assertIsNone(redirect(f.visit(link)))
             self.assertEqual(f.status, 200)
             self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 0)
-        finally:
-            f.inbox.chmod(mode)
         finish = redirect(f.visit(link))
         f.visit(finish)
         self.assert_counts(11)
@@ -292,12 +287,8 @@ class ImportTest(unittest.TestCase):
         original = f.inbox / 'copy.jpg'
         image(original)
         link, _ = queue(f, import_form(f), [original.name])
-        mode = f.source.stat().st_mode
-        try:
-            f.source.chmod(0o555)
+        with denied_access(f.source):
             doc = f.visit(link)
-        finally:
-            f.source.chmod(mode)
         self.assertEqual(f.status, 200)
         self.assertIn(original.name, doc.text_content())
         self.assertTrue(original.is_file())
