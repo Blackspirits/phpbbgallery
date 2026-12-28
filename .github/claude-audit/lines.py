@@ -8,24 +8,24 @@ import subprocess
 import sys
 
 BASE = 'd123ada0d5895763506c8fd102e8d5d9d192234c'
-HEAD = '2a86814551b85c51445bc86866704582a898165a'
+HEAD = 'cd1148f662b383586a099e1681dd59d5ca03d2c8'
 REPO = 'Blackspirits/phpbbgallery'
-GROUPS = {'funcionais': [111, 112, 113],
- 'importacao': range(36, 46),
- 'testes-importacao': [3, 6, 17, 18],
- 'limpeza': range(25, 36),
- 'testes-limpeza': [4, 5, 8, 14],
- 'albuns': [11, 12, 46, 48, 50, 51],
- 'concursos': [13, 47, 53, 54],
- 'envio': [57, 87, 91],
- 'rotacao': [7, 55, 58],
- 'integracao': [10, 16, 22, 86, 88, 89, 90],
- 'imagens-gestao': [52, 56, 59, 84, 85, 92],
- 'exif': [15, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104],
- 'ci': [1, 2, 9, 19, 23, 24],
- 'phpunit': range(105, 111),
- 'publicacao': [20, 21, 49],
- 'idiomas': range(60, 84)}
+GROUPS = {'funcionais': [113, 114, 115],
+ 'importacao': [37, 38, 39, 40, 41, 42, 43, 44, 45, 46],
+ 'testes-importacao': [3, 6, 18, 19],
+ 'limpeza': [26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36],
+ 'testes-limpeza': [4, 5, 9, 15],
+ 'albuns': [12, 13, 47, 49, 51, 52],
+ 'concursos': [14, 48, 54, 55],
+ 'envio': [58, 89, 93],
+ 'rotacao': [8, 56, 59],
+ 'integracao': [11, 17, 23, 88, 90, 91, 92],
+ 'imagens-gestao': [53, 57, 60, 85, 86, 94],
+ 'exif': [16, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106],
+ 'ci': [1, 2, 10, 20, 24, 25],
+ 'phpunit': [107, 108, 109, 110, 111, 112],
+ 'publicacao': [21, 22, 50, 7, 87],
+ 'idiomas': [61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84]}
 FIXES = {'funcionais': {'F-037': ('3.4.3',
                           'Mensagem de ativação das extensões',
                           'No phpBB 3.3.19, o teste de ativação verifica o sucesso real? Identifica a origem da '
@@ -394,7 +394,14 @@ FIXES = {'funcionais': {'F-037': ('3.4.3',
                 'R16': ('Repetição',
                         'Envio duplo',
                         'O que acontece se dois processos concluírem o mesmo formulário sem rotação? Confere o estado '
-                        'exigido no UPDATE e créditos.')},
+                        'exigido no UPDATE e créditos.'),
+                'T06': ('R18',
+                        'Cliente de envio rápido e ZIP',
+                        'Verifica que o widget mostra todas as entradas do ZIP misto e todos os links, incluindo '
+                        'pedidos concluídos em ordem inversa. Confere o plugin em '
+                        'core/styles/all/template/js/jquery.fileupload-ui.js:163, jquery.ui.widget.js, o template, os '
+                        'testes de publicação e quick_upload_client.cjs. O teste de navegador é externo à '
+                        'ferramenta.')},
  'idiomas': {'A03': ('B177',
                      'Cache de álbuns e avisos',
                      'Uma leitura concorrente pode repor a árvore antiga depois do commit? Lê core/cache.php e '
@@ -425,14 +432,14 @@ def guard():
     data = json.loads(subprocess.check_output(['gh','api',f'repos/{REPO}/pulls/3']))
     check(data['head']['repo']['full_name']==REPO and data['user']['login']=='Blackspirits' and
           data['state']=='open' and not data['merged'] and not data.get('auto_merge') and data['base']['sha']==BASE and
-          data['head']['sha']==HEAD and (data['changed_files'],data['additions'],data['deletions'])==(113,7848,2125),
+          data['head']['sha']==HEAD and (data['changed_files'],data['additions'],data['deletions'])==(115,7921,2126),
           'The review target changed')
 
 def git(*args):
     return subprocess.check_output(['git', *args]).decode('utf-8')
 
 def manifest():
-    check(sorted(i for group in GROUPS.values() for i in group)==list(range(1,114)), 'Group partition')
+    check(sorted(i for group in GROUPS.values() for i in group)==list(range(1,116)), 'Group partition')
     ns=git('diff','--no-renames','--numstat',BASE,HEAD)
     expected={f:[int(a),int(d)] for a,d,f in (s.split('\t',2) for s in ns.splitlines())}
     diff=git('diff','--no-ext-diff','--no-renames','--no-color','--diff-algorithm=myers','--unified=3',BASE,HEAD)
@@ -479,13 +486,13 @@ def manifest():
                 blocks.append((group,path,ranges,lines))
             elif lines:
                 blocks[-1][3].extend(lines)
-    check(counts==expected and len(counts)==113 and len(changes)==9973 and hunks==356,'Incomplete diff')
+    check(counts==expected and len(counts)==115 and len(changes)==10047 and hunks==358,'Incomplete diff')
     result=[]
     for j,(group,path,(minus,plus),lines) in enumerate(blocks,1):
         span=lambda nums: '-' if not nums else str(nums[0]) if len(nums)==1 else str(nums[0])+'–'+str(nums[-1])
         result.append(dict(id=f'B{j:03}',group=group,path=path,removed=len(minus),added=len(plus),
                            old=span(minus),new=span(plus),diff='\n'.join(lines)))
-    check(sum(b['removed'] for b in result)==2125 and sum(b['added'] for b in result)==7848,'Invalid totals')
+    check(sum(b['removed'] for b in result)==2126 and sum(b['added'] for b in result)==7921,'Invalid totals')
     return result
 
 def clean(t):
@@ -596,15 +603,15 @@ def publish(folder,blocks):
     check(len(notes)==len(blocks),'Missing review notes')
     run=f"https://github.com/{REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
     pr=f'https://github.com/{REPO}/pull/'
-    check(len(fixes)==91 and set(fixes)=={k for v in FIXES.values() for k in v},'Incomplete set of verdicts')
+    check(len(fixes)==92 and set(fixes)=={k for v in FIXES.values() for k in v},'Incomplete set of verdicts')
     lines=[f'### [Claude Code · revisão e testes]({run}) · PR #3 · \x60{HEAD[:7]}\x60',
-           f'**113 ficheiros, 7 848 linhas adicionadas e 2 125 removidas**. Os 356 trechos entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Cada grupo declarou ter avaliado todas as linhas e deu uma conclusão por bloco. Esta verificação de cobertura não garante ausência de falhas.',
+           f'**115 ficheiros, 7 921 linhas adicionadas e 2 126 removidas**. Os 358 trechos entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Cada grupo declarou ter avaliado todas as linhas e deu uma conclusão por bloco. Esta verificação de cobertura não garante ausência de falhas.',
            '### Possíveis regressões e outros pontos a confirmar']
     lines.extend(['- '+s for s in issues] or ['Sem problema adicional assinalado pelos revisores.'])
-    for prefix,title,link in [('F','44 pontos originais','2#issuecomment-8093050260'),('O','18 observações anteriores','3#issuecomment-8146133027'),('R','Riscos anteriores e cenários adicionais','3#issuecomment-8147582819'),('A','Outros pontos de 984139d','3#issuecomment-8148833412'),('T','Verificações de a5cabdf','3#issuecomment-8150153760')]:
+    for prefix,title,link in [('F','44 pontos originais','2#issuecomment-8093050260'),('O','18 observações anteriores','3#issuecomment-8146133027'),('R','Riscos anteriores e cenários adicionais','3#issuecomment-8147582819'),('A','Outros pontos de 984139d','3#issuecomment-8148833412'),('T','Verificações adicionais e cliente ZIP','3#issuecomment-8150153760')]:
         lines.extend(['### ['+title+']('+pr+link+')','\n'.join(fixes[k] for k in sorted(fixes) if k.startswith(prefix))])
     lines.extend(['### Ensaios iniciados por Claude Code',
-           'Os conjuntos de testes em Linux podem sobrepor-se. A lista com os resultados está nos [resumos da revisão]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52295519113).',
+           'Os conjuntos de testes em Linux podem sobrepor-se. A lista com os resultados está nos [resumos da revisão]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52298827123).',
            '| Grupo | Passaram | Falharam ou deram erro | Ignorados |\n|---|---:|---:|---:|\n'+'\n'.join(proof),
            '### Âmbito e limites','\n'.join(limits)])
     intro='\n\n'.join(lines)
