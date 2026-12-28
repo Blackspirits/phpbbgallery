@@ -24,44 +24,14 @@ GROUPS = {'funcionais': [119, 120, 121],
  'ci': [1, 2, 10, 20, 24, 25, 26, 27],
  'phpunit': [113, 114, 115, 116, 117, 118],
  'publicacao': [7, 21, 22, 52, 93],
- 'idiomas': [33,
-             34,
-             36,
-             37,
-             38,
-             43,
-             44,
-             46,
-             47,
-             48,
-             65,
-             66,
-             67,
-             68,
-             69,
-             70,
-             71,
-             72,
-             73,
-             74,
-             75,
-             76,
-             77,
-             78,
-             79,
-             80,
-             81,
-             82,
-             83,
-             84,
-             85,
-             86,
-             87,
-             88],
  'galeria-testes': [11, 17],
  'galeria-envios': [23],
  'subscricoes': [94, 96, 97],
- 'painel': [98]}
+ 'painel': [98],
+ 'idiomas-limpeza': [33, 34, 36, 37, 38],
+ 'idiomas-importacao': [43, 44, 46, 47, 48],
+ 'idiomas-core': [65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76],
+ 'idiomas-galeria': [77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88]}
 FIXES = {'funcionais': {'P03': ('P3, 18bee00',
                         'Reposição da opção no teste funcional',
                         'P3 NOVO hipótese B527 phpbbgallery_beta_test.php:2386-2392: o ciclo 0,1 deixa '
@@ -290,7 +260,6 @@ FIXES = {'funcionais': {'P03': ('P3, 18bee00',
                         'limite das garantias com agentes externos. Limite anterior: file.php:465-473 reverte se '
                         'o ficheiro sumiu após os UPDATE; test_file_removed_during_publication passou. Janela '
                         'entre a verificação e o commit (l.476) fica aberta a agentes externos.')},
- 'idiomas': {},
  'galeria-testes': {'P18': ('P3, 18bee00',
                             'Nome do visitante na repetição',
                             'P3 COBERTURA | B281 | core/controller/upload.php:465-466 | Repopulação de username '
@@ -343,7 +312,11 @@ FIXES = {'funcionais': {'P03': ('P3, 18bee00',
                     'Rollback não confirmado no painel do utilizador',
                     'P3 COBERTURA B375 core/ucp/main_module.php:763-769: o ramo de rollback não confirmado '
                     '(resposta 503 + exit_handler) não tem teste no UCP. Impacto: regressão silenciosa possível. '
-                    'Lacuna de cobertura, não falha demonstrada.')}}
+                    'Lacuna de cobertura, não falha demonstrada.')},
+ 'idiomas-limpeza': {},
+ 'idiomas-importacao': {},
+ 'idiomas-core': {},
+ 'idiomas-galeria': {}}
 STATES = ['Resolvida', 'Parcial', 'Persiste', 'Intencional', 'Refutada', 'Inconclusiva']
 EXPECTED = {'funcionais': 162,
  'importacao': 32,
@@ -359,11 +332,14 @@ EXPECTED = {'funcionais': 162,
  'ci': 5,
  'phpunit': 257,
  'publicacao': 26,
- 'idiomas': 9,
  'galeria-testes': 10,
  'galeria-envios': 26,
  'subscricoes': 6,
- 'painel': 43}
+ 'painel': 43,
+ 'idiomas-limpeza': 25,
+ 'idiomas-importacao': 14,
+ 'idiomas-core': 9,
+ 'idiomas-galeria': 9}
 
 def check(ok, error):
     if not ok:
@@ -468,6 +444,8 @@ def prepare(blocks):
         print('schema='+json.dumps(spec,separators=(',',':')),file=f)
         print('patch='+json.dumps(lines,ensure_ascii=False),file=f)
         print('count='+str(len(blocks)),file=f)
+        print('length='+str(len(lines.splitlines())),file=f)
+        print('last='+blocks[-1]['id'],file=f)
         print('questions='+json.dumps(observations,ensure_ascii=False),file=f)
 
 def validate(blocks,response):
@@ -562,7 +540,7 @@ def publish(folder,blocks):
         (['H08','H21'],'2 pontos antes inconclusivos')]:
         lines.extend(['### ['+title+']('+pr+'3#issuecomment-8162274784)', '\n'.join(fixes[k] for k in keys)])
     lines.extend(['### Ensaios iniciados por Claude Code',
-           'Os conjuntos de testes em Linux podem sobrepor-se. Os 19 grupos executaram os ensaios deste commit. Ver [resumos da revisão]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52407593076).',
+           'Os conjuntos de testes em Linux podem sobrepor-se. Os 22 grupos executaram os ensaios no mesmo commit. Ver [primeiros grupos](https://github.com/Blackspirits/phpbbgallery/actions/runs/52407802092) e [conclusão da revisão]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52407593076).',
            '| Grupo | Passaram | Falharam ou deram erro | Ignorados |\n|---|---:|---:|---:|\n'+'\n'.join(proof),
            '### Âmbito e limites','\n'.join(limits)])
     intro='\n\n'.join(lines)
@@ -574,7 +552,7 @@ def publish(folder,blocks):
             details.append('- {id} −{old} / +{new} · '.format(**b)+notes[b['id']])
     appendix='\n\n<details><summary>Conclusões por bloco · linhas na base (−) e no PR (+)</summary>\n'+'\n'.join(details)+'\n\n</details>'
     if len(intro)+len(appendix)>64000:
-        appendix='\n\nAs conclusões individuais estão nos [resumos dos grupos]('+run+').\n\n'+'\n'.join(
+        appendix='\n\nAs conclusões individuais estão nos [resumos iniciais](https://github.com/Blackspirits/phpbbgallery/actions/runs/52407802092) e nos [resumos dos grupos finais]('+run+').\n\n'+'\n'.join(
             '- \x60'+path+'\x60 · '+', '.join(b['id'] for b in blocks if b['path']==path) for path in dict.fromkeys(b['path'] for b in blocks))
     if len(intro)+len(appendix)>65000:
         appendix='\n\nNotas individuais nos [resumos dos grupos]('+run+').'

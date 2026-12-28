@@ -31,7 +31,6 @@ GROUPS = {'funcionais': [],
  'ci': [],
  'phpunit': [],
  'publicacao': ['test_publication', 'test_review_followup'],
- 'idiomas': ['test_album_operations'],
  'galeria-envios': ['test_gallery.GalleryTests.test_failed_write_preserves_the_original_and_title',
                     'test_gallery.GalleryTests.test_resize_failure_identifies_the_file_and_leaves_no_record',
                     'test_gallery.GalleryTests.test_resize_narrow_photo',
@@ -58,7 +57,11 @@ GROUPS = {'funcionais': [],
                  'test_gallery.GalleryTests.test_exif_visibility_and_jpeg_extension',
                  'test_gallery.GalleryTests.test_exif_cache_survives_resize_and_reads_legacy_metadata',
                  'test_review_followup.ReviewFollowupTest.test_duplicate_subscription_titles_have_distinct_accessible_names',
-                 'test_review_followup.ReviewFollowupTest.test_upload_date_label_in_album_and_search']}
+                 'test_review_followup.ReviewFollowupTest.test_upload_date_label_in_album_and_search'],
+ 'idiomas-limpeza': ['test_cleanup'],
+ 'idiomas-importacao': ['test_import'],
+ 'idiomas-core': ['test_album_operations'],
+ 'idiomas-galeria': ['test_album_operations']}
 
 def measure(part):
     # This function runs only inside the networkless, read-only test container.
