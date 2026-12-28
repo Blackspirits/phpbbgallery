@@ -52,8 +52,8 @@ function album_fixture($left, $kind = 1)
 function observe_call($call)
 {
     try {
-        $call();
-        return 'OK';
+        $result = $call();
+        return is_string($result) ? $result : 'OK';
     } catch (ArgumentCountError $e) {
         return str_contains($e->getMessage(), 'moderate::delete_images') ? 'ArgumentCountError em delete_images' : 'outro ArgumentCountError';
     } catch (Error $e) {
@@ -153,15 +153,17 @@ foreach ([true, false] as $scored) {
         $album->update_info($b);
         $rank = read_value("SELECT image_contest_rank AS v FROM g_gallery_images WHERE image_id=$approved");
         $dest = read_value("SELECT image_album_id AS v FROM g_gallery_images WHERE image_id=$approved");
-        $third = read_value("SELECT contest_third AS v FROM g_gallery_contests WHERE contest_id=$ct");
-        $out['move'] = "Foto $approved movida para $dest (destino $b), posição $rank, referência do 3.º lugar $third.";
+        $stale = read_value("SELECT COUNT(*) AS v FROM g_gallery_contests WHERE contest_id=$ct
+            AND $approved IN (contest_first,contest_second,contest_third)");
+        $out['move'] = "Foto $approved movida para $dest (destino $b), posição $rank, referências no pódio anterior $stale.";
     }
 }
 $out['podium'] = "Estados no fecho e no recálculo. Com pontos $podiums[0] e $podiums[1], sem votos $podiums[2] e $podiums[3].";
 
 $errors = [];
 $errors[] = observe_call(fn() => $cleanup->delete_images([$id]));
-$errors[] = observe_call(fn() => $cleanup->delete_author_images([$id]));
+$missingAuthor = photo($a, 1, 99999);
+$errors[] = observe_call(fn() => $cleanup->delete_author_images([$missingAuthor]));
 $errors[] = observe_call(fn() => $cleanup->prune(['image_album_id' => (string) $a]));
 foreach ([3, 4, 5] as $owner) {
     $member->set_user_id($owner);

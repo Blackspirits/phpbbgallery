@@ -1,0 +1,189 @@
+"""ACP import regressions. Run python3 -m unittest test_import inside the audit lab."""
+from pathlib import Path
+import re
+import tempfile
+import time
+import unittest
+from urllib.parse import urlsplit
+
+from PIL import Image
+
+from lab import fresh, image, install
+from web import choices, colour, import_form, queue
+
+
+def redirect(doc):
+    refresh = doc.xpath('//meta[translate(@http-equiv,"REFSH","refsh")="refresh"]/@content')
+    if refresh:
+        loc = urlsplit(re.split('url=', refresh[0], flags=re.I)[1].strip())
+        return "adm/index.php?" + loc.query
+
+
+class ImportTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.template = install(Path(temp.name))
+
+    def setUp(self):
+        board = fresh(self.template, debug=True)
+        self.f = board.__enter__()
+        self.addCleanup(board.__exit__, None, None, None)
+        self.f.role(system=-2)
+        self.f.login(acp=True)
+
+    def assert_counts(self, expected):
+        f = self.f
+        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), expected)
+        self.assertEqual(f.value('SELECT user_images FROM g_gallery_users WHERE user_id=2'), expected)
+        self.assertEqual(int(f.value("SELECT config_value FROM g_config WHERE config_name='phpbb_gallery_num_images'")), expected)
+
+    def test_select_independent_files_and_default_author(self):
+        f = self.f
+        names = ['foo.jpg', 'Foo.jpg', 'férias.jpg', 'Tom & "Jerry".jpg']
+        for name, color in zip(names, ['red', 'blue', 'green', 'red']):
+            image(f.inbox / name, color, (1500, 800))
+        form = import_form(f)
+        self.assertCountEqual(choices(form, 'images'), names)
+        link, _ = queue(f, form, names, username='')
+        f.visit(link)
+        self.assert_counts(4)
+        rows = f.sql('SELECT image_filename,filesize_upload,image_user_id FROM g_gallery_images ORDER BY image_id')
+        for row, expected in zip(rows, ['vermelho', 'azul', 'verde', 'vermelho']):
+            path = f.source / row[0]
+            self.assertEqual(colour(path), expected)
+            self.assertEqual(row[1:], (path.stat().st_size, 2))
+            with Image.open(path) as im:
+                self.assertEqual(im.size, (1280, 683))
+        self.assertFalse(any((f.inbox / name).exists() for name in names))
+
+    def test_unknown_author_does_not_create_personal_album_or_batch(self):
+        f = self.f
+        image(f.inbox / 'sample.jpg')
+        before = set(f.inbox.iterdir())
+        link, created = queue(f, import_form(f), ['sample.jpg'], username='No such member')
+        self.assertEqual(f.status, 200)
+        self.assertIsNone(link)
+        self.assertFalse(created)
+        self.assertEqual(set(f.inbox.iterdir()), before)
+        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_albums'), 0)
+
+    def test_missing_and_rejected_files_across_redirects(self):
+        f = self.f
+        names = ['wrong.jpg', 'removed.jpg'] + [f'{n}.jpg' for n in range(10)]
+        for name in names:
+            image(f.inbox / name, fmt='PNG' if name == 'wrong.jpg' else 'JPEG')
+        original = (f.inbox / 'wrong.jpg').read_bytes()
+        before = set(f.source.iterdir())
+        doc = f.submit(import_form(f), **{'images[]': names, 'users_pega': '1',
+                       'image_name': 'Photo {NUM}', 'image_num': '7', 'submit': 'Submit'})
+        (f.inbox / 'removed.jpg').unlink()
+        progress = f.visit(redirect(doc))
+        self.assert_counts(8)
+        self.assertIn('8 images imported', progress.text_content())
+        finish = f.visit(redirect(progress))
+        self.assertIsNone(redirect(finish))
+        self.assertIn('10 images', finish.text_content())
+        self.assertIn('wrong.jpg', finish.text_content())
+        self.assertIn('removed.jpg', finish.text_content())
+        self.assert_counts(10)
+        self.assertEqual(f.value('SELECT album_images FROM g_gallery_albums'), 10)
+        titles = [r[0] for r in f.sql('SELECT image_name FROM g_gallery_images ORDER BY image_id')]
+        self.assertEqual(titles, [f'Photo {n}' for n in range(7, 17)])
+        self.assertEqual((f.inbox / 'wrong.jpg').read_bytes(), original)
+        self.assertEqual(len(set(f.source.iterdir()) - before), 10)
+
+    def test_same_second_batches_are_independent(self):
+        f = self.f
+        image(f.inbox / 'one.jpg', 'red')
+        image(f.inbox / 'two.jpg', 'blue')
+        first, second = import_form(f), import_form(f)
+        time.sleep(2.02 - time.time() % 1)
+        one, _ = queue(f, first, ['one.jpg'], wait=False)
+        two, _ = queue(f, second, ['two.jpg'], wait=False)
+        self.assertNotEqual(one, two)
+        f.visit(one)
+        self.assertEqual(colour(f.source / f.value('SELECT image_filename FROM g_gallery_images')), 'vermelho')
+        self.assertTrue((f.inbox / 'two.jpg').exists())
+        f.visit(two)
+        f.visit(one)
+        self.assert_counts(2)
+
+    def test_unwritable_progress_does_not_start_or_repeat_work(self):
+        f = self.f
+        names = [f'{n}.jpg' for n in range(11)]
+        for name in names:
+            image(f.inbox / name)
+        mode = f.inbox.stat().st_mode
+        try:
+            f.inbox.chmod(0o555)
+            self.assertEqual(queue(f, import_form(f), names), (None, False))
+            self.assertEqual(f.status, 200)
+            f.inbox.chmod(mode)
+            link, _ = queue(f, import_form(f), names)
+            f.inbox.chmod(0o555)
+            self.assertIsNone(redirect(f.visit(link)))
+            self.assertEqual(f.status, 200)
+            self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 0)
+        finally:
+            f.inbox.chmod(mode)
+        finish = redirect(f.visit(link))
+        f.visit(finish)
+        self.assert_counts(11)
+
+    def test_failed_insert_rolls_back_the_group_and_can_be_retried(self):
+        f = self.f
+        original = f.inbox / 'photo.jpg'
+        image(original)
+        image(f.inbox / 'other.jpg')
+        data = original.read_bytes()
+        before = set(f.source.iterdir())
+        link, _ = queue(f, import_form(f), ['other.jpg', original.name])
+        f.sql("""CREATE TRIGGER reject_photo BEFORE INSERT ON g_gallery_images
+                 WHEN NEW.image_name = 'photo'
+                 BEGIN SELECT RAISE(FAIL, 'refuse'); END""")
+        doc = f.visit(link)
+        self.assertEqual(f.status, 200)
+        self.assertIsNone(redirect(doc))
+        self.assertEqual(original.read_bytes(), data)
+        self.assertTrue((f.inbox / 'other.jpg').exists())
+        self.assertEqual(set(f.source.iterdir()), before)
+        self.assert_counts(0)
+        f.sql('DROP TRIGGER reject_photo')
+        f.visit(link)
+        self.assert_counts(2)
+
+    def test_bad_pixels_do_not_abort_the_batch(self):
+        f = self.f
+        image(f.inbox / 'good.jpg')
+        damaged = f.inbox / 'damaged.png'
+        image(damaged, fmt='PNG', size=(1600, 900))
+        # A valid PNG header is enough for getimagesize, but not for resizing.
+        bad_data = damaged.read_bytes()[:50]
+        damaged.write_bytes(bad_data)
+        before = set(f.source.iterdir())
+        link, _ = queue(f, import_form(f), ['good.jpg', damaged.name])
+        doc = f.visit(link)
+        self.assertEqual(f.status, 200)
+        self.assertIn(damaged.name, doc.text_content())
+        self.assertEqual(damaged.read_bytes(), bad_data)
+        self.assertFalse((f.inbox / 'good.jpg').exists())
+        self.assertEqual(len(set(f.source.iterdir()) - before), 1)
+        self.assert_counts(1)
+
+    def test_unwritable_destination_leaves_original(self):
+        f = self.f
+        original = f.inbox / 'copy.jpg'
+        image(original)
+        link, _ = queue(f, import_form(f), [original.name])
+        mode = f.source.stat().st_mode
+        try:
+            f.source.chmod(0o555)
+            doc = f.visit(link)
+        finally:
+            f.source.chmod(mode)
+        self.assertEqual(f.status, 200)
+        self.assertIn(original.name, doc.text_content())
+        self.assertTrue(original.is_file())
+        self.assert_counts(0)

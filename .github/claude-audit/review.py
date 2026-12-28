@@ -5,7 +5,9 @@ from pathlib import Path
 import re
 
 HERE = Path(__file__).resolve().parent
-VERDICTS = ['confirmado', 'parcial', 'intencional', 'artefacto de teste', 'duplicado', 'inconclusivo']
+VERDICTS = ['resolvido', 'parcial', 'pendente', 'decisão ou teste', 'inconclusivo']
+EXTRAS = ('regressoes', 'limites', 'recomendacao')
+
 
 
 def profile(blob):
@@ -30,6 +32,9 @@ def schema(text, mapping):
         fields['prova'] = {'type': 'string'}
     case = {'type': 'object', 'additionalProperties': False, 'required': list(fields), 'properties': fields}
     spec = {'type': 'object', 'additionalProperties': False, 'required': ids, 'properties': dict.fromkeys(ids, case)}
+    spec['required'] = ids + list(EXTRAS)
+    spec['properties'].update({'regressoes': {'type': 'array', 'items': {'type': 'string'}},
+                               'limites': {'type': 'string'}, 'recomendacao': {'type': 'string'}})
     output('ids', ' '.join(ids))
     output('count', str(len(ids)))
     output('schema', json.dumps(spec, separators=(',', ':')))
@@ -81,7 +86,18 @@ def finish(payload):
         for err in data['errors']:
             print('* Incompleto — ' + err, file=out)
     try:
+        if not isinstance(payload, dict) or not all(k in payload for k in EXTRAS):
+            raise ValueError('Missing review conclusions')
+        extra = {key: payload.pop(key) for key in EXTRAS}
+        if not isinstance(extra['regressoes'], list) or not all(
+                isinstance(t, str) and t.strip() for t in [extra['limites'], extra['recomendacao'], *extra['regressoes']]):
+            raise ValueError('Invalid review conclusions')
         result = validate(payload, os.environ['IDS'].split(), data, os.environ['BASE'], os.environ['BLOB'])
+        if set(data['before']) != set(data['observations']) or data['tested_sha'] != os.environ['BASE']:
+            raise ValueError('Missing baseline')
+        result.update(extra, phpunit=data['phpunit'], integration=data['integration'])
+        for row in result['casos']:
+            row['anterior'] = data['before'].get(data['mapping'][row['id']])
     except (ValueError, KeyError, TypeError) as error:
         message = str(error) if type(error) is ValueError else 'Invalid structured response'
         raise SystemExit('::error::' + message) from None

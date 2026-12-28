@@ -28,8 +28,8 @@ def read(name):
     return (HERE / name).read_text().strip()
 
 
-def syntax():
-    code = (HERE / 'context/gallery/acpcleanup/acp/main_module.php').read_bytes()
+def syntax(root=HERE / "context/gallery"):
+    code = (root / 'acpcleanup/acp/main_module.php').read_bytes()
     reports = []
     for version, digest in LINT.items():
         cmd = [*RUNTIME, '-i', f'php:{version}-cli@sha256:{digest}', 'php', '-l']
@@ -69,7 +69,10 @@ def execute():
     obs['archive'] = archive(base)
     if (HERE / 'context/gallery/acpcleanup/acp/main_module.php').is_file():
         obs['syntax'] = syntax()
-    data.update(base=base, blob=blob)
+    comparison = json.loads(read('comparison.json'))
+    if comparison['tested_sha'] != base:
+        raise ValueError('Mismatched PR revision')
+    data.update(base=base, blob=blob, **comparison)
     # A checklist can reuse an ID for a different question. Bind only by Git blob.
     for path in HERE.glob('gallery-*.json'):
         profile = json.loads(path.read_text())
