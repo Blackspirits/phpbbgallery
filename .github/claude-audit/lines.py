@@ -8,17 +8,19 @@ import subprocess
 import sys
 
 BASE = 'd123ada0d5895763506c8fd102e8d5d9d192234c'
-HEAD = '9621b1b74280a27fd3f1223955c5f4d98ad014c8'
+HEAD = '16d66bef480963262bd6f5a95c8d41fefd84953d'
 REPO = 'Blackspirits/phpbbgallery'
 GROUPS = {
-    'integracao': range(6, 11), 'limpeza': range(14, 25),
-    'importacao': [3, *range(25, 34)], 'albuns': range(34, 41),
-    'imagens': range(41, 51), 'exif-ci': [1,2,4,5,11,12,13,*range(51,63)],
-    'phpunit': range(63, 70), 'funcionais': [70],
+    'importacao': range(26,35), 'testes-importacao': [3,9,10],
+    'integracao': [6,7,8,11], 'limpeza': range(15,26),
+    'albuns': range(35,42), 'imagens-entrada': range(42,45), 'imagens-gestao': range(45,52),
+    'exif-ci': [1,2,4,5,12,13,14,*range(52,64)],
+    'phpunit': range(64,71), 'funcionais': [71],
 }
 FIXES = {
-    'limpeza': {'nomes_orfaos': 'Nomes dos ficheiros órfãos', 'repetir_movimento': 'Nova tentativa após falha ao mover'},
-    'importacao': {'windows': 'Bloqueio do progresso no Windows', 'retomar_lote': 'Retoma do lote se a transação falhar'},
+    'importacao': {'interrupcao': 'Interrupção depois do COMMIT', 'bloqueio': 'Aviso de lote ocupado', 'nome_ausente': 'Nome do ficheiro em falta'},
+    'testes-importacao': {'simultaneos': 'Pedidos HTTP simultâneos'},
+    'integracao': {'nomes_especiais': 'Nomes com CR, LF, BOM e byte 0x81'},
 }
 
 def check(ok, error):
@@ -29,14 +31,14 @@ def guard():
     data = json.loads(subprocess.check_output(['gh','api',f'repos/{REPO}/pulls/3']))
     check(data['head']['repo']['full_name']==REPO and data['user']['login']=='Blackspirits' and
           data['state']=='open' and not data['merged'] and data['base']['sha']==BASE and
-          data['head']['sha']==HEAD and (data['changed_files'],data['additions'],data['deletions'])==(70,3031,1554),
+          data['head']['sha']==HEAD and (data['changed_files'],data['additions'],data['deletions'])==(71,3342,1554),
           'The review target changed')
 
 def git(*args):
     return subprocess.check_output(['git', *args]).decode('utf-8')
 
 def manifest():
-    check(sorted(i for group in GROUPS.values() for i in group)==list(range(1,71)), 'Group partition')
+    check(sorted(i for group in GROUPS.values() for i in group)==list(range(1,72)), 'Group partition')
     ns=git('diff','--no-renames','--numstat',BASE,HEAD)
     expected={f:[int(a),int(d)] for a,d,f in (s.split('\t',2) for s in ns.splitlines())}
     diff=git('diff','--no-ext-diff','--no-renames','--no-color','--diff-algorithm=myers','--unified=3',BASE,HEAD)
@@ -83,13 +85,13 @@ def manifest():
                 blocks.append((group,path,ranges,lines))
             elif lines:
                 blocks[-1][3].extend(lines)
-    check(counts==expected and len(counts)==70 and len(changes)==4585 and hunks==281,'Incomplete diff')
+    check(counts==expected and len(counts)==71 and len(changes)==4896 and hunks==276,'Incomplete diff')
     result=[]
     for j,(group,path,(minus,plus),lines) in enumerate(blocks,1):
         span=lambda nums: '-' if not nums else str(nums[0]) if len(nums)==1 else str(nums[0])+'–'+str(nums[-1])
         result.append(dict(id=f'B{j:03}',group=group,path=path,removed=len(minus),added=len(plus),
                            old=span(minus),new=span(plus),diff='\n'.join(lines)))
-    check(sum(b['removed'] for b in result)==1554 and sum(b['added'] for b in result)==3031,'Invalid totals')
+    check(sum(b['removed'] for b in result)==1554 and sum(b['added'] for b in result)==3342,'Invalid totals')
     return result
 
 def clean(t):
@@ -162,9 +164,9 @@ def publish(folder,blocks):
     check(len(notes)==len(blocks),'Missing review notes')
     run=f"https://github.com/{REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
     lines=[f'### [Claude Code · revisão linha a linha]({run}) · PR #3 · \x60{HEAD[:7]}\x60',
-           f'Foram entregues a Claude Code **70 ficheiros, 3 031 linhas adicionadas e 1 554 removidas**. Os 281 trechos do diff entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Todos têm uma conclusão e os oito grupos declararam cobertura integral. A validação verifica a correspondência das linhas e das respostas. Não garante a ausência de erros.',
-           'Esta revisão é por inspeção. [Testes automáticos no mesmo commit](https://github.com/Blackspirits/phpbbgallery/actions/runs/52259637470).',
-           '### Veredictos sobre as quatro correções','\n'.join(fixes),'### Observações a confirmar']
+           f'Foram entregues a Claude Code **71 ficheiros, 3 342 linhas adicionadas e 1 554 removidas**. Os 276 trechos do diff entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Todos têm uma conclusão e os dez grupos declararam cobertura integral. A validação verifica a correspondência das linhas e das respostas. Não garante a ausência de erros.',
+           'Esta revisão é por inspeção. [Testes automáticos no mesmo commit](https://github.com/Blackspirits/phpbbgallery/actions/runs/52264151914).',
+           '### Veredictos sobre as três correções e os dois cenários','\n'.join(fixes),'### Observações a confirmar']
     lines.extend(['- '+s for s in issues] or ['Sem problema adicional assinalado pelos revisores.'])
     lines.extend(['### Âmbito e limites','\n'.join(limits)])
     intro='\n\n'.join(lines)
