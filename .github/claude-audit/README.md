@@ -32,3 +32,20 @@ Only the separate publication job has permission to write a comment.
 
 Run the lightweight validation checks from this directory with
 `python3 -B -m unittest test_review.py`.
+
+## Regression tests
+
+The Tests workflow builds a separate image from the proposed changes on each
+pull request. This job has read-only access and does not use Claude credentials.
+The image includes a pinned phpBB 3.3.19 checkout, four Gallery extensions and
+synthetic fixtures. The Composer dependencies come from `dependencies.sh`.
+
+Run `python3 -m unittest discover -v` inside the image from `/opt/audit`.
+The gallery cases submit actual forms using a fresh SQLite forum for each test.
+The PHPUnit case runs both unit and functional groups, fails on risky or skipped
+tests and checks that neither group is empty. The functional group shares its
+board and creates albums, permissions and users in order. Run that group in full.
+
+The Claude audit still checks the exact release under review. Its probes record
+observations even when a defect is present. For example, the import test that
+rejects an unknown author runs separately from image resizing and counting.

@@ -1,5 +1,6 @@
 """Measure live outcomes without using the checklist or its suggested verdicts."""
 import concurrent.futures
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import re
@@ -11,7 +12,8 @@ from lab import HERE, HOST, extension, fresh, install, php, server
 import web
 
 
-def phpunit(root):
+@contextmanager
+def phpunit_board(root):
     # Keep both the forum's bootstrap and the extension's test files unmodified.
     repo = root / 'unit'
     shutil.copytree(HOST, repo, ignore=shutil.ignore_patterns('vendor', '.git'))
@@ -32,6 +34,11 @@ def phpunit(root):
         xml.write(target / config)
         args = ['phpBB/vendor/bin/phpunit', '--configuration', target / config,
                 '--bootstrap', './tests/bootstrap.php', '--colors=never']
+        yield repo, args
+
+
+def phpunit(root):
+    with phpunit_board(root) as (repo, args):
         units = php(repo, *args, '--exclude-group', 'functional,functional1',
                     '--log-junit', 'unit.xml', check=False, timeout=120)
         xml = ET.parse(repo / 'unit.xml')
@@ -86,7 +93,7 @@ def run(root):
         jobs = {pool.submit(lambda: dict(phpunit(root))): 'phpunit',
                 pool.submit(service_checks, template): 'services',
                 pool.submit(personal, template): 'personal'}
-        for check in [web.batch, web.cleanup, web.debug, web.progress, web.invalid_file, web.administration,
+        for check in [web.batch, web.mixed, web.unknown, web.cleanup, web.debug, web.progress, web.invalid_file, web.administration,
                       web.subscriptions, web.uploads, web.metadata, web.rotate, web.opening, web.contest, web.blank]:
             jobs[pool.submit(web_checks, template, check)] = check.__name__
         for job in concurrent.futures.as_completed(jobs):

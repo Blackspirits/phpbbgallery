@@ -3,7 +3,7 @@ name: Tests
 env:
     EXTNAME: phpbbgallery   # Your extension vendor/package name
     EXTSNIFF: phpbbgallery/core
-    GITREPO: satanasov/phpbbgallery   # Your extension vendor/package name
+    GITREPO: ${{ github.repository }}
     SNIFF: 1             # Run code sniffer on your code? 1 or 0
     IMAGE_ICC: 1         # Run icc profile sniffer on your images? 1 or 0
     EPV: 1               # Run EPV (Extension Pre Validator) on your code? 1 or 0
@@ -21,6 +21,39 @@ on:
             - develop
 
 jobs:
+    gallery-regressions:
+        name: Gallery integration tests (phpBB 3.3.19)
+        runs-on: ubuntu-latest
+        timeout-minutes: 25
+        permissions:
+            contents: read
+        steps:
+            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  persist-credentials: false
+            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  repository: phpbb/phpbb
+                  ref: 10356c2c3be3804402c7616e18bb53d54c02f143
+                  path: .phpbb
+                  persist-credentials: false
+            - name: Build the disposable forum
+              run: |
+                  context="$RUNNER_TEMP/board"
+                  mkdir -p "$context/phpbb" "$context/gallery"
+                  git -C .phpbb checkout-index --all --prefix="$context/phpbb/"
+                  git checkout-index --all --prefix="$context/gallery/"
+                  cp -R .github/claude-audit/{Dockerfile,suite} "$context/"
+                  (cd "$context/phpbb" && bash "$GITHUB_WORKSPACE/.github/claude-audit/dependencies.sh")
+                  docker build --tag gallery-regression "$context"
+            - name: Exercise the gallery on isolated SQLite boards
+              run: |
+                  python3 -m unittest discover -s .github/claude-audit -p 'test_review.py'
+                  docker run --rm --network none --read-only --cap-drop ALL \
+                      --security-opt=no-new-privileges --pids-limit 96 --memory=3g \
+                      --tmpfs /tmp:rw,size=1800m,mode=1777 --entrypoint python3 \
+                      gallery-regression -m unittest discover -v
+
     # START Basic Checks Job (EPV, code sniffer, images check, etc.)
     basic-checks:
         runs-on: ubuntu-latest
@@ -256,7 +289,7 @@ jobs:
               env:
                   DB: ${{steps.database-type.outputs.db}}
                   COVERAGE: ${{ matrix.php == '7.3' && '--coverage-clover clover.xml' || '' }}
-              run: phpBB/vendor/bin/phpunit --configuration phpBB/ext/$EXTNAME/.github/phpunit-$DB-github.xml --bootstrap ./tests/bootstrap.php --exclude functional,functional1 $COVERAGE
+              run: phpBB/vendor/bin/phpunit --configuration phpBB/ext/$EXTNAME/.github/phpunit-$DB-github.xml --bootstrap ./tests/bootstrap.php --exclude-group functional,functional1 $COVERAGE
               working-directory: ./phpBB3
 
             - name: Send code coverage to Scrutinizer
@@ -302,7 +335,7 @@ jobs:
 
         services:
             postgres:
-                image: ${{ matrix.db != 'postgres:9.5' && matrix.db != 'postgres:9.6' && matrix.db != 'postgres:10' && matrix.db != 'postgres:11' && matrix.db != 'postgres:12' && matrix.db != 'postgres:13' && 'postgres:10' || matrix.db }}
+                image: ${{ matrix.db }}
                 env:
                     POSTGRES_HOST: localhost
                     POSTGRES_USER: postgres
@@ -326,6 +359,15 @@ jobs:
                     - 6379:6379
 
         steps:
+            - name: Verify the PostgreSQL server version
+              env:
+                  IMAGE: ${{ matrix.db }}
+              run: |
+                  actual=$(psql -U postgres -Atc 'SHOW server_version')
+                  expected=${IMAGE#*:}
+                  echo "Requested PostgreSQL $expected, connected to $actual"
+                  [[ "$actual" == "$expected".* || "$actual" == "$expected" ]]
+
             - name: Checkout phpBB
               uses: actions/checkout@v5
               with:
@@ -348,7 +390,7 @@ jobs:
               uses: shivammathur/setup-php@v2
               with:
                   php-version: ${{ matrix.php }}
-                  extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, mysqli, sqlite, pdo_sqlite, intl, gd, exif, iconv, sqlsrv, pdo_sqlsrv, ldap
+                  extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, pgsql, pdo_pgsql, sqlite, pdo_sqlite, intl, gd, exif, iconv, ldap
                   coverage: none
 
             - name: Setup environment for phpBB
@@ -373,7 +415,7 @@ jobs:
             - name: Run unit tests
               env:
                   DB: ${{steps.database-type.outputs.db}}
-              run: phpBB/vendor/bin/phpunit --configuration phpBB/ext/$EXTNAME/.github/phpunit-$DB-github.xml --bootstrap ./tests/bootstrap.php --exclude functional,functional1
+              run: phpBB/vendor/bin/phpunit --configuration phpBB/ext/$EXTNAME/.github/phpunit-$DB-github.xml --bootstrap ./tests/bootstrap.php --exclude-group functional,functional1
               working-directory: ./phpBB3
     # END PostgreSQL Job
 
@@ -471,6 +513,6 @@ jobs:
             - name: Run unit tests
               env:
                   DB: ${{steps.database-type.outputs.db}}
-              run: phpBB/vendor/bin/phpunit --configuration phpBB/ext/$EXTNAME/.github/phpunit-$DB-github.xml --bootstrap ./tests/bootstrap.php --exclude functional,functional1
+              run: phpBB/vendor/bin/phpunit --configuration phpBB/ext/$EXTNAME/.github/phpunit-$DB-github.xml --bootstrap ./tests/bootstrap.php --exclude-group functional,functional1
               working-directory: ./phpBB3
     # END Other Tests Job
