@@ -336,14 +336,18 @@ class GalleryTests(unittest.TestCase):
 
     def test_resize_failure_identifies_the_file_and_leaves_no_record(self):
         f, album = self.forum()
-        f.login()
+        # Install the failure before the first HTTP request can load this class.
+        f.config('allow_resize', 1)
+        f.config('max_width', 1024)
         module = f.board / 'ext/phpbbgallery/core/file/file.php'
         source = module.read_text()
         marker = '$this->resized = true;'
         self.assertEqual(source.count(marker), 1)
-        module.write_text(source.replace(marker, '$this->resized = false;'))
+        module.write_text(source.replace(marker, "touch('resize-attempted'); $this->resized = false;"))
+        f.login()
         before = set(f.source.iterdir())
         _, files = f.upload(album, 'wide.jpg', jpeg((1500, 800)), quick=True)
+        self.assertTrue((f.board / 'resize-attempted').is_file())
         self.assertEqual(len(files), 1)
         self.assertIn('wide.jpg', files[0]['error'])
         self.assertEqual(set(f.source.iterdir()), before)
