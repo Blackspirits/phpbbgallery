@@ -1,9 +1,13 @@
 name: Claude Code audit
 
-run-name: "Claude Code · PR #3 · 92d0039 · Revisão linha a linha"
+run-name: "${{ inputs.probe && 'PR 3 · B102 · Windows · importação' || 'Claude Code · PR 3 · Revisão linha a linha' }}"
 on:
   workflow_dispatch:
     inputs:
+      probe:
+        description: Run only the B102 Windows checkpoint test
+        type: boolean
+        default: false
       pr:
         description: Fixed PR 3 only
         required: true
@@ -22,7 +26,7 @@ jobs:
       github.ref == 'refs/heads/review/claude-pr3-92d0039' &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
-      github.event_name == 'workflow_dispatch' && inputs.pr == 3
+      github.event_name == 'workflow_dispatch' && inputs.pr == 3 && !inputs.probe
     name: Claude Code · ${{ matrix.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -210,3 +214,102 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I .github/claude-audit/lines.py publish
+
+  checkpoint:
+    if: >-
+      github.repository == 'Blackspirits/phpbbgallery' &&
+      github.ref == 'refs/heads/review/claude-pr3-92d0039' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.event_name == 'workflow_dispatch' && inputs.pr == 3 && inputs.probe
+    name: Windows · PHP ${{ matrix.php }} · B102
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['7.2', '7.3', '8.3']
+    runs-on: windows-2022
+    permissions:
+      contents: read
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 92d00394fc06f9f35368cc49c9bd2e0940dd0fb4
+          persist-credentials: false
+          sparse-checkout: acpimport/acp
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_sqlite
+          coverage: none
+      - name: Run the real importer on an empty synthetic checkpoint with a SQLite transaction
+        id: test
+        shell: pwsh
+        run: |
+          @'
+          <?php
+          // Compatibility probe for the actual checkpoint code, using a disposable directory and DB.
+          require 'acpimport/acp/main_module.php';
+          define('USERS_TABLE', 'users');
+          function adm_back_link($uri) { return ''; }
+          class fixture {
+              public $folder;
+              function path($type) {return $this->folder;}
+              function lang($key) {return $key;}
+              function sql_query($sql) {return true;}
+              function sql_fetchrow($result) {return ['user_id'=>2, 'username'=>'Admin','user_colour'=>''];}
+              function sql_freeresult($result) {}
+              function sql_return_on_error($mode) {}
+              function get_transaction() {return $this->conn->inTransaction();}
+              function sql_transaction($mode) {
+                  $this->last = $mode;
+                  if ($mode==='begin') return $this->conn->beginTransaction();
+                  if ($mode==='commit') return $this->conn->commit();
+                  return $this->conn->rollBack();
+              }
+              public $last='none';
+              public $conn;
+          }
+          $user=$gallery_url=$db=new fixture();
+          $db->conn=new PDO('sqlite::memory:');
+          $db->folder=sys_get_temp_dir().DIRECTORY_SEPARATOR.bin2hex(random_bytes(10)).DIRECTORY_SEPARATOR;
+          if (!mkdir($db->folder)) exit(2);
+          $table_prefix='test_';
+          $module=new \phpbbgallery\acpimport\acp\main_module();
+          $module->u_action='';
+          $m=new ReflectionMethod($module,'create_import_schema');
+          $m->setAccessible(true);
+          $token=$m->invoke($module, ['images'=>[], 'errors'=>[], 'user_id'=>2, 'album_id'=>1, 'filename'=>true,
+              'start_time'=>time(), 'num_offset'=>0, 'done_images'=>0, 'image_name'=>'']);
+          if (!$token) exit(3);
+          $file=$db->folder.$token.'.json';
+          $handle=fopen($file,'rb');
+          if (!flock($handle, LOCK_EX | LOCK_NB)) exit(4);
+          fclose($handle);
+          $error='';
+          set_error_handler(function ($severity, $message) use (&$error) {
+              if ($severity === E_USER_NOTICE || $severity === E_USER_WARNING) throw new RuntimeException($message);
+              if (strpos($message,'unlink')!==false) $error='unlink';
+              return true;
+          });
+          $m=new ReflectionMethod($module,'process_import');
+          $m->setAccessible(true);
+          try { $m->invoke($module,$token); exit(5); } catch (RuntimeException $e) { $result=$e->getMessage(); }
+          restore_error_handler();
+          clearstatcache();
+          if ($result==='IMPORT_FINISHED' && $db->last==='commit' && !is_file($file)) $verdict='commit';
+          elseif ($result==='IMPORT_SCHEMA_FAILED' && $db->last==='rollback' && is_file($file) && $error==='unlink') $verdict='rollback';
+          else {echo "$result / $db->last / $error\n"; exit(6);}
+          if (is_file($file) && !unlink($file)) exit(7);
+          rmdir($db->folder);
+          echo PHP_VERSION.' '.PHP_OS.' '.$verdict.PHP_EOL;
+          file_put_contents(getenv('GITHUB_OUTPUT'), "verdict=$verdict\n", FILE_APPEND);
+          '@ | Set-Content -Encoding Ascii -Path verify.php
+          php verify.php
+          exit $LASTEXITCODE
+      - name: Importer reached commit with the checkpoint removed
+        if: steps.test.outputs.verdict == 'commit'
+        run: echo "The locked checkpoint can be removed."
+      - name: Importer rolled back on unlink of the locked checkpoint
+        if: steps.test.outputs.verdict == 'rollback'
+        run: echo "Failed to remove the locked checkpoint, succeeded after close."
