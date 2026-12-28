@@ -120,7 +120,7 @@ def clean(t):
 
 def prepare(blocks):
     fields={b['id']:{'type':'string'} for b in blocks}
-    fields.update(cobertura={'type':'string','enum':['integral','incompleta']},problemas={'type':'array','items':{'type':'string'}},limites={'type':'string'})
+    fields.update(leitura_das_linhas={'type':'string','enum':['li_e_avaliei_todas_as_linhas_do_segmento','faltam_linhas_por_avaliar']},problemas={'type':'array','items':{'type':'string'}},limites={'type':'string'})
     wanted=FIXES[blocks[0]['group']]
     verdict={'type':'object','properties':{'estado':{'type':'string','enum':STATES},'prova':{'type':'string'}},
              'required':['estado','prova'],'additionalProperties':False}
@@ -143,8 +143,9 @@ def prepare(blocks):
 def validate(blocks,response):
     ids=set(b['id'] for b in blocks)
     fixes=FIXES.get(blocks[0]['group'],{})
-    check(set(response)==ids|set(fixes)|{'cobertura','limites','problemas'},'Missing or extra blocks')
-    check(response['cobertura']=='integral', 'Claude explicitly marked partial coverage')
+    check(set(response)==ids|set(fixes)|{'leitura_das_linhas','limites','problemas'},'Missing or extra blocks')
+    if response['leitura_das_linhas']!='li_e_avaliei_todas_as_linhas_do_segmento':
+        raise ValueError('Missing line assessment. ' + clean(response['limites'])[:420].replace('%',' '))
     check(isinstance(response['problemas'],list), 'Expected a problem list')
     for b in blocks:
         note=clean(response[b['id']])
@@ -218,14 +219,15 @@ def publish(folder,blocks):
         issues.extend(clean(t) for t in data['issues'])
         limits.append('- **'+part+'** · '+clean(data['limits']))
     check(len(notes)==len(blocks),'Missing review notes')
+    first=f'https://github.com/{REPO}/actions/runs/52275030390'
     run=f"https://github.com/{REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
     check(sorted(fixes)==[f'O{i:02}' for i in range(1,19)],'Expected 18 separate verdicts')
     lines=[f'### [Claude Code · revisão e testes]({run}) · PR #3 · `{HEAD[:7]}`',
-           f'**84 ficheiros, 4 463 linhas adicionadas e 1 663 removidas**. Os 293 trechos entre `{BASE[:7]}` e `{HEAD[:7]}` foram divididos em {len(blocks)} blocos. Os onze grupos deram uma conclusão por bloco e declararam cobertura integral. Esta verificação de cobertura não garante ausência de falhas.',
+           f'**84 ficheiros, 4 463 linhas adicionadas e 1 663 removidas**. Os 293 trechos entre `{BASE[:7]}` e `{HEAD[:7]}` foram divididos em {len(blocks)} blocos. Os onze grupos deram uma conclusão por bloco e declararam ter lido todas as linhas. Nove grupos concluíram na [primeira execução]({first}). Os dois restantes, testes-importacao e integracao, completaram a leitura e repetiram os testes na [continuação]({run}). Esta verificação de cobertura não garante ausência de falhas.',
            '### [18 observações anteriores](https://github.com/Blackspirits/phpbbgallery/pull/3#issuecomment-8146133027)',
            '\n'.join(fixes[k] for k in sorted(fixes)),
            '### Ensaios iniciados por Claude Code',
-           'Cada grupo executou testes isolados no Linux através da ferramenta da revisão. Os conjuntos podem sobrepor-se. Os nomes e resultados estão nos [resumos da execução]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52272360423).',
+           'Cada grupo executou testes isolados no Linux através da ferramenta da revisão. Os conjuntos podem sobrepor-se. Os nomes e resultados estão nos resumos [dos nove grupos]('+first+') e [dos dois restantes]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52272360423).',
            '| Grupo | Passaram | Falharam ou deram erro | Ignorados |\n|---|---:|---:|---:|\n'+'\n'.join(proof),
            '### Possíveis regressões e outros pontos a confirmar']
     lines.extend(['- '+s for s in issues] or ['Sem problema adicional assinalado pelos revisores.'])
@@ -239,7 +241,7 @@ def publish(folder,blocks):
             details.append('- {id} −{old} / +{new} · '.format(**b)+notes[b['id']])
     appendix='\n\n<details><summary>Conclusões por bloco · linhas na base (−) e no PR (+)</summary>\n'+'\n'.join(details)+'\n\n</details>'
     if len(intro)+len(appendix)>64000:
-        appendix='\n\nAs conclusões individuais estão nos resumos de cada grupo na [execução]('+run+').\n\n'+'\n'.join(
+        appendix='\n\nAs conclusões individuais estão nos [resumos iniciais]('+first+') e na [continuação]('+run+').\n\n'+'\n'.join(
             '- \x60'+path+'\x60 · '+', '.join(b['id'] for b in blocks if b['path']==path) for path in dict.fromkeys(b['path'] for b in blocks))
     check(len(intro+appendix)<=65000,'Comment too large')
     return intro+appendix
@@ -251,6 +253,13 @@ if __name__=='__main__':
     if mode=='prepare':
         prepare([b for b in blocks if b['group']==os.environ['PART']])
     if mode=='publish':
+        root=Path(os.environ['RUNNER_TEMP'])/'responses'
+        prior=Path(os.environ['RUNNER_TEMP'])/'validated'
+        resumed={'testes-importacao','integracao'}
+        check({f.name for f in prior.glob('*.json')}=={'report-'+p+'.json' for p in set(GROUPS)-resumed}, 'Wrong preceding job set')
+        check({f.name for f in root.glob('*.json')}=={'report-'+p+'.json' for p in resumed}, 'Wrong continuation job set')
+        for f in prior.glob('report-*.json'):
+            f.rename(root/f.name)
         body=publish(Path(os.environ['RUNNER_TEMP'])/'responses',blocks)
         guard()
         subprocess.run(['gh','api',f'repos/{REPO}/issues/3/comments','--method','POST','--input','-','--jq','.html_url'],

@@ -1,6 +1,6 @@
 name: Claude Code audit
 
-run-name: "Claude Code · PR #3 · b38f360 · Revisão linha a linha com testes"
+run-name: "Claude Code · PR #3 · b38f360 · Concluir revisão e testes de dois grupos"
 on:
   workflow_dispatch:
     inputs:
@@ -33,7 +33,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        part: [importacao, testes-importacao, integracao, limpeza, albuns, imagens-entrada, imagens-gestao, exif, ci, phpunit, funcionais]
+        part: [testes-importacao, integracao]
     env:
       PART: ${{ matrix.part }}
     steps:
@@ -129,7 +129,8 @@ jobs:
             32 tarefas, incluindo o ensaio de checkpoint em Windows Server 2022 no PHP 7.2, 7.3 e 8.3.
             Isso é contexto externo. Não consideres Windows testado por esta execução em Linux.
 
-            Os onze segmentos cobrem os 84 ficheiros. Avalia cada linha adicionada e removida das
+            Os onze segmentos repartem os 84 ficheiros. A tua tarefa de leitura é limitada às linhas do
+            segmento anexo. Os restantes grupos têm revisores próprios. Avalia cada linha adicionada e removida das
             ${{ steps.diff.outputs.count }} entradas Bnnn anexas, incluindo traduções, testes, documentação,
             distribuição e workflows. Não faças amostragem. Os intervalos correspondem às linhas alteradas
             antes e depois. Blocos consecutivos podem dividir funções. O diff também está em segmento.diff.
@@ -156,7 +157,14 @@ jobs:
             entre 34a0786 e b38f360, ANTERIOR se já existia no PR, BASE se também existia em d123ada ou
             COBERTURA se for apenas uma lacuna de teste. Se não há falhas devolve []. Não dupliques a
             mesma falha noutros blocos. Em limites descreve o que ficou por verificar, até 450 caracteres.
-            Só declara cobertura integral se avaliaste efetivamente todas as linhas do segmento.
+            No campo leitura_das_linhas confirma exclusivamente se leste e avaliaste cada linha
+            adicionada e removida dos ${{ steps.diff.outputs.count }} blocos Bnnn deste segmento.
+            Antes de responder, confere os blocos com segmento.diff e revê qualquer linha pendente.
+            Se ainda ficar alguma por ler ou avaliar, assinala faltam_linhas_por_avaliar e identifica os
+            blocos em limites. O campo leitura_das_linhas não mede a abrangência dos testes, a correção
+            dos problemas, nem a leitura de outros segmentos. Uma limitação dos testes, como não teres
+            executado ensaios Windows, deve constar de limites e das provas dos O relevantes.
+            Mantém todos os problemas e dúvidas. Não consideres um caso resolvido sem fundamento.
 
             <alteracoes>
             ${{ fromJSON(steps.diff.outputs.patch) }}
@@ -239,6 +247,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read
       pull-requests: write
     steps:
       - name: Check out only the trusted workflow for publication
@@ -247,7 +256,24 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Collect the eleven reports from this run only
+      - name: Check that the nine earlier reports come from the pinned review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52275030390/artifacts?per_page=100" | jq -e '
+            (.artifacts|length)==9 and all(.artifacts[];
+              .workflow_run.head_sha=="e00a9c44cbf77486f9c2762c621d1e2b2c2c87e8"
+              and (.expired|not) and (.name|startswith("lines-")))'
+      - name: Retrieve only the nine verified reports for the same PR revision
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52275030390
+          repository: Blackspirits/phpbbgallery
+          pattern: lines-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/validated
+      - name: Collect the remaining two reports from this run
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: lines-*
