@@ -115,6 +115,11 @@ class exif
 			$data = (string) $data;
 			$cached = (strpos($data, 'a:') === 0) ? legacy_cache::decode($data) : json_decode($data, true, 5);
 			$this->data = $this->filter_data($cached);
+			if (!$this->data)
+			{
+				// A damaged cache is recoverable if the original still has tags.
+				$this->read();
+			}
 		}
 		else if (($this->status == self::AVAILABLE) || ($this->status == self::UNKNOWN))
 		{
@@ -127,16 +132,15 @@ class exif
 	*/
 	public function read()
 	{
-		if (!self::$function_exists || !$this->file || !file_exists($this->file))
+		if (!self::$function_exists || !$this->file || !is_file($this->file) || !is_readable($this->file))
 		{
 			return;
 		}
 
-		$this->data = @exif_read_data($this->file, 0, true);
-
-		if (!empty($this->data["EXIF"]))
+		$this->data = $this->filter_data(@exif_read_data($this->file, 0, true));
+		$this->serialized = '';
+		if ($this->data)
 		{
-			$this->data = $this->filter_data($this->data);
 			$this->serialized = json_encode($this->data);
 			$this->status = ($this->serialized !== false) ? self::DBSAVED : self::UNKNOWN;
 		}
@@ -157,12 +161,16 @@ class exif
 	private function filter_data($data)
 	{
 		$filtered = array();
-		foreach (self::$allowed_groups as $group)
+		foreach (self::$allowed_keys as $group => $keys)
 		{
-			foreach (self::$allowed_keys as $key)
+			foreach ($keys as $key)
 			{
 				$value = $data[$group][$key] ?? null;
-				if (!is_scalar($value))
+				if ($key === 'ISOSpeedRatings' && is_array($value))
+				{
+					$value = $value[0] ?? null;
+				}
+				if (!is_scalar($value) || $value === '' || (is_float($value) && !is_finite($value)))
 				{
 					continue;
 				}
@@ -171,7 +179,7 @@ class exif
 					$value = mb_convert_encoding($value, 'UTF-8', 'Windows-1252');
 				}
 				if (in_array($key, array('FocalLength', 'ExposureTime', 'FNumber', 'ExposureBiasValue'), true)
-					&& !preg_match('/^-?[0-9]+\/[0-9]+$/D', $value))
+					&& !preg_match('/^-?[0-9]+\/0*[1-9][0-9]*$/D', $value))
 				{
 					continue;
 				}
@@ -322,7 +330,8 @@ class exif
 	*/
 	public function set_status()
 	{
-		if (!$this->image_id || ($this->orig_status == $this->status))
+		// A successful reread can replace a corrupt value without a status change.
+		if (!$this->image_id || ($this->orig_status == $this->status && $this->serialized === ''))
 		{
 			return false;
 		}
@@ -336,26 +345,20 @@ class exif
 		$db->sql_query($sql);
 	}
 
-	/**
-	* There are lots of possible Exif Groups and Values.
-	* But you will never heard of the missing ones. so we just allow the most common ones.
-	*/
-	static private $allowed_groups		= array(
-		'EXIF',
-		'IFD0',
-	);
-
-	static private $allowed_keys		= array(
-		'DateTimeOriginal',
-		'FocalLength',
-		'ExposureTime',
-		'FNumber',
-		'ISOSpeedRatings',
-		'WhiteBalance',
-		'Flash',
-		'Model',
-		'ExposureProgram',
-		'ExposureBiasValue',
-		'MeteringMode',
+	/** Only fields consumed by prepare_data(), under their actual EXIF groups. */
+	static private $allowed_keys = array(
+		'IFD0' => array('Model'),
+		'EXIF' => array(
+			'DateTimeOriginal',
+			'FocalLength',
+			'ExposureTime',
+			'FNumber',
+			'ISOSpeedRatings',
+			'WhiteBalance',
+			'Flash',
+			'ExposureProgram',
+			'ExposureBiasValue',
+			'MeteringMode',
+		),
 	);
 }

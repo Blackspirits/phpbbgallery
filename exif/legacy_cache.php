@@ -62,6 +62,13 @@ final class legacy_cache
 			{
 				return null;
 			}
+			// Old cameras can emit an unavailable reading. Ignore just that
+			// field while still rejecting malformed data or object tokens.
+			if (preg_match('/\G(?:N|d:(?:NAN|-?INF));/', $source, $match, 0, $offset))
+			{
+				$offset += strlen($match[0]);
+				continue;
+			}
 			$value = self::read_value($source, $offset, $arrays_left - 1);
 			if ($value === null)
 			{
