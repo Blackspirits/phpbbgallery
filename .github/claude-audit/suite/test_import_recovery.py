@@ -26,7 +26,12 @@ class RecoveryTest(unittest.TestCase):
             $stop = dirname(__DIR__, 3) . '/stop-after-commit';
             if ($ok && is_file($stop) && $this->dbo->querySingle('SELECT COUNT(*) FROM g_gallery_images'))
             {
+                $signal = file_get_contents($stop);
                 unlink($stop);
+                if ($signal === 'lost-reply')
+                {
+                    return false;
+                }
                 exit;
             }
             return $ok;
@@ -44,15 +49,20 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual(f.value('SELECT album_images FROM g_gallery_albums'), total)
         self.assertEqual(int(f.value("SELECT config_value FROM g_config WHERE config_name='phpbb_gallery_num_images'")), total)
 
-    def interrupt(self, names):
+    def interrupt(self, names, signal='exit', numbered=False):
         f = self.f
         for name in names:
             image(f.inbox / name)
-        link, _ = queue(f, import_form(f), names)
+        if numbered:
+            doc = f.submit(import_form(f), **{'images[]': names, 'users_pega': '1',
+                           'image_name': 'Photo {NUM}', 'image_num': '7', 'submit': 'Submit'})
+            link = redirect(doc)
+        else:
+            link, _ = queue(f, import_form(f), names)
         progress, = f.inbox.glob('*.json')
         initial = progress.read_bytes()
         stop = f.board / 'stop-after-commit'
-        stop.touch()
+        stop.write_text(signal)
         f.request(link).read()
         self.assertFalse(stop.exists())
         self.assertEqual(progress.read_bytes(), initial)
@@ -79,7 +89,7 @@ class RecoveryTest(unittest.TestCase):
     def test_resume_uses_existing_next_batch_and_preserves_a_replacement(self):
         f = self.f
         names = [f'photo{i}.jpg' for i in range(11)]
-        link = self.interrupt(names)
+        link = self.interrupt(names, numbered=True)
         pending = set(f.inbox.glob('*.json'))
         self.assertEqual(len(pending), 2)
         replaced = f.inbox / names[0]
@@ -95,9 +105,27 @@ class RecoveryTest(unittest.TestCase):
         self.assertFalse(any((f.inbox / name).exists() for name in names[1:10]))
         f.visit(second)
         self.counts(11)
+        titles = [r[0] for r in f.sql('SELECT image_name FROM g_gallery_images ORDER BY image_id')]
+        self.assertEqual(titles, [f'Photo {n}' for n in range(7, 18)])
         self.assertEqual(replaced.read_bytes(), replacement)
         self.assertEqual(list(f.inbox.glob('*.json')), [])
         self.assertEqual(f.value("SELECT COUNT(*) FROM g_config_text WHERE config_name LIKE 'phpbbgallery_import_%'"), 0)
+
+    def test_lost_commit_reply_preserves_the_saved_photos_and_next_batch(self):
+        f = self.f
+        names = [f'photo{i}.jpg' for i in range(11)]
+        link = self.interrupt(names, signal='lost-reply')
+        saved = [f.source / row[0] for row in f.sql('SELECT image_filename FROM g_gallery_images')]
+        self.assertTrue(all(path.is_file() for path in saved))
+        self.assertEqual(len(list(f.inbox.glob('*.json'))), 2)
+        second = redirect(f.visit(link))
+        self.counts(10)
+        self.assertTrue(second)
+        f.visit(second)
+        self.counts(11)
+        self.assertTrue(all(path.is_file() for path in saved))
+        self.assertEqual(list(f.inbox.glob('*.json')), [])
+        self.assertFalse(any((f.inbox / name).exists() for name in names))
 
     def test_unavailable_receipt_rolls_back_before_consuming_files(self):
         f = self.f

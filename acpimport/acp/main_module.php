@@ -347,7 +347,7 @@ class main_module
 		}
 		finally
 		{
-			if (!$saved)
+			if (!$saved && $this->receipt_absent($receipt_key))
 			{
 				foreach ($prepared as $data)
 				{
@@ -358,6 +358,35 @@ class main_module
 					@unlink($gallery_url->path('import') . $next . '.json');
 				}
 			}
+		}
+	}
+
+	/**
+	 * A lost COMMIT reply is ambiguous. Only discard files when the database
+	 * confirms that no receipt survived. Otherwise keep both checkpoints and
+	 * the photos so a fresh request can reconcile the committed group.
+	 */
+	private function receipt_absent($receipt_key)
+	{
+		global $db;
+
+		$db->sql_return_on_error(true);
+		try
+		{
+			$sql = 'SELECT COUNT(*) AS receipts FROM ' . CONFIG_TEXT_TABLE . "
+				WHERE config_name = '$receipt_key'";
+			$result = $db->sql_query($sql);
+			if (!$result)
+			{
+				return false;
+			}
+			$row = $db->sql_fetchrow($result);
+			$db->sql_freeresult($result);
+			return isset($row['receipts']) && (int) $row['receipts'] === 0;
+		}
+		finally
+		{
+			$db->sql_return_on_error(false);
 		}
 	}
 
