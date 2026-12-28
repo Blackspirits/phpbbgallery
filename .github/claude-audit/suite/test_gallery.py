@@ -5,10 +5,13 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
+from lxml import html
 from PIL import Image
 
-from lab import fresh, install, jpeg
+import lab
+from lab import denied_access, fresh, install, jpeg
 from web import confirm, new_contest
 
 
@@ -48,20 +51,103 @@ class GalleryTests(unittest.TestCase):
             self.assertEqual(f.status, 200)
             return response
 
-        for angle, values in ((180, {'image_name[0]': ''}), (90, {})):
+        for angle, values in ((180, {'image_name[0]': ''}), (90, {}), (45, {'image_name[0]': 'Changed'})):
             with self.subTest(angle=angle):
                 doc = edit(angle, **values)
                 self.assertEqual(data, original.read_bytes())
                 self.assertTrue(doc.xpath('//form[@id="postform"]'))
+                if angle == 90:
+                    self.assertIn('dimension size is too large', doc.text_content())
+                if angle == 45:
+                    self.assertIn('rotation angle', doc.text_content())
                 self.assertEqual(f.sql(
                     'SELECT image_name,filesize_upload FROM g_gallery_images WHERE image_id=?', key
                 ).fetchone(), (title, size))
+        # A previously accepted photo can also be above the current limits.
+        f.config('max_height', 700)
+        f.purge()
+        self.assertIn('dimension size is too large', edit(270).text_content())
+        self.assertEqual(data, original.read_bytes())
+        f.config('max_height', 1024)
+        f.purge()
         edit(180)
         self.assertNotEqual(data, original.read_bytes())
         with Image.open(original) as photo:
             self.assertEqual(photo.size, (1200, 900))
         self.assertEqual(f.value('SELECT filesize_upload FROM g_gallery_images WHERE image_id=?', key),
                          original.stat().st_size)
+
+    def upload_edit_form(self, f, album, photos):
+        form = f.visit(f'app.php/gallery/album/{album}/upload').get_element_by_id('postform')
+        response = f.post_upload(form, photos)
+        doc = html.fromstring(response.read(), base_url=response.geturl())
+        edit = doc.get_element_by_id('postform')
+        self.assertEqual(edit.fields.get('mode'), 'upload_edit')
+        return edit
+
+    def test_failed_rotation_keeps_only_the_failed_upload_pending(self):
+        f, album = self.forum()
+        f.config('allow_rotate', 1)
+        f.config('max_height', 1024)
+        f.login()
+        edit = self.upload_edit_form(f, album, [('wide.jpg', jpeg((1200, 900))), ('small.jpg', jpeg())])
+        first = f.value("SELECT image_id FROM g_gallery_images WHERE image_name='wide'")
+        original = f.source / f.value('SELECT image_filename FROM g_gallery_images WHERE image_id=?', first)
+        data = original.read_bytes()
+        row = 'SELECT * FROM g_gallery_images WHERE image_id=?'
+        before = f.sql(row, first).fetchone()
+        doc = f.submit(edit, **{'rotate[0]': '90', 'image_name[0]': 'New name', 'message[0]': 'New description',
+                                'rotate[1]': '90', 'image_name[1]': 'Ready', 'submit': 'Submit'})
+        self.assertEqual(f.status, 200)
+        self.assertIn('dimension size is too large', doc.text_content())
+        self.assertEqual(f.sql(row, first).fetchone(), before)
+        self.assertEqual(original.read_bytes(), data)
+        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_watch WHERE image_id=?', first), 0)
+        saved = f.value("SELECT image_filename FROM g_gallery_images WHERE image_status=1 AND image_name='Ready'")
+        with Image.open(f.source / saved) as photo:
+            self.assertEqual(photo.size, (320, 480))
+        self.assertEqual(f.value('SELECT album_images FROM g_gallery_albums'), 1)
+        retry = doc.get_element_by_id('postform')
+        self.assertEqual(retry.fields.get('image_name[0]'), 'New name')
+        self.assertEqual(retry.fields.get('message[0]'), 'New description')
+        self.assertNotIn('image_name[1]', retry.fields)
+        for angle in ('-90', '45'):
+            doc = f.submit(retry, **{'rotate[0]': angle, 'submit': 'Submit'})
+            self.assertIn('rotation angle', doc.text_content())
+            self.assertEqual(f.sql(row, first).fetchone(), before)
+            self.assertEqual(original.read_bytes(), data)
+            retry = doc.get_element_by_id('postform')
+        f.config('max_filesize', 1)
+        f.purge()
+        doc = f.submit(retry, **{'rotate[0]': '180', 'submit': 'Submit'})
+        self.assertIn('uploaded file is too large', doc.text_content())
+        self.assertEqual(f.sql(row, first).fetchone(), before)
+        self.assertEqual(original.read_bytes(), data)
+        retry = doc.get_element_by_id('postform')
+        f.config('max_filesize', 1048576)
+        f.purge()
+        f.submit(retry, **{'rotate[0]': '180', 'submit': 'Submit'})
+        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images WHERE image_status=1'), 2)
+        self.assertEqual(f.value('SELECT album_images FROM g_gallery_albums'), 2)
+        self.assertEqual(f.value('SELECT user_images FROM g_gallery_users WHERE user_id=2'), 2)
+        self.assertEqual(f.value('SELECT image_name FROM g_gallery_images WHERE image_id=?', first), 'New name')
+        self.assertNotEqual(original.read_bytes(), data)
+
+    def test_rotation_unavailable_does_not_publish_upload(self):
+        with patch.object(lab, 'PHP', [*lab.PHP, '-d', 'disable_functions=imagerotate']):
+            f, album = self.forum()
+        f.config('allow_rotate', 1)
+        f.login()
+        edit = self.upload_edit_form(f, album, [('photo.jpg', jpeg())])
+        self.assertNotIn('rotate[0]', edit.fields)
+        before = f.sql('SELECT * FROM g_gallery_images').fetchone()
+        doc = f.submit(edit, **{'rotate[0]': '90', 'image_name[0]': 'Changed', 'submit': 'Submit'})
+        self.assertEqual(f.status, 200)
+        self.assertIn('rotation is unavailable', doc.text_content())
+        self.assertEqual(f.sql('SELECT * FROM g_gallery_images').fetchone(), before)
+        self.assertEqual(f.value('SELECT album_images FROM g_gallery_albums'), 0)
+        f.submit(doc.get_element_by_id('postform'), submit='Submit')
+        self.assertEqual(f.sql('SELECT image_status,image_name FROM g_gallery_images').fetchone(), (1, 'Changed'))
 
     def test_failed_write_preserves_the_original_and_title(self):
         f, album = self.forum()
@@ -70,14 +156,10 @@ class GalleryTests(unittest.TestCase):
         original = path.read_bytes()
         files = set(f.source.iterdir())
         f.login()
-        mode = f.source.stat().st_mode
         form = f.visit(f'app.php/gallery/image/{key}/edit').get_element_by_id('postform')
-        try:
-            f.source.chmod(0o555)
+        with denied_access(f.source):
             doc = f.submit(form, **{'rotate[0]': '180', 'image_name[0]': 'Changed', 'submit': 'Submit'})
             self.assertEqual(f.status, 200)
-        finally:
-            f.source.chmod(mode)
         self.assertEqual(f.value('SELECT image_name FROM g_gallery_images WHERE image_id=?', key), 'Original')
         self.assertEqual(original, path.read_bytes())
         self.assertEqual(files, set(f.source.iterdir()))
@@ -116,6 +198,28 @@ class GalleryTests(unittest.TestCase):
         f.upload(album, 'normal.jpg', jpeg())
         self.assertEqual(f.value('SELECT count(*) FROM g_gallery_images WHERE image_allow_comments=0'), 2)
 
+    def test_comments_after_global_switch_is_reenabled(self):
+        f, album = self.forum()
+        f.sql('UPDATE g_gallery_roles SET c_post=1')
+        f.config('allow_comments', 0)
+        f.config('comment_user_control', 1)
+        f.login()
+        for quick in (False, True):
+            f.upload(album, 'default.jpg', jpeg(), quick=quick)
+        f.sql('UPDATE g_gallery_users SET user_allow_comments=0 WHERE user_id=2')
+        for quick in (False, True):
+            f.upload(album, 'optout.jpg', jpeg(), quick=quick)
+        keys = [r[0] for r in f.sql('SELECT image_id FROM g_gallery_images ORDER BY image_id')]
+        self.assertEqual(len(keys), 4)
+
+        def forms():
+            return [bool(f.visit(f'app.php/gallery/image/{key}').xpath('//form[@id="qr_postform"]')) for key in keys]
+
+        self.assertEqual(forms(), [False] * 4)
+        f.config('allow_comments', 1)
+        f.purge()
+        self.assertEqual(forms(), [True, True, False, False])
+
     def test_stats_repair_incorrect_nonzero_size(self):
         f, album = self.forum()
         key, path = f.photo(album)
@@ -132,18 +236,28 @@ class GalleryTests(unittest.TestCase):
     def test_upload_window(self):
         f, album = self.forum(contest=True)
         f.login()
-        for quick in (False, True):
-            f.upload(album, 'early.jpg', jpeg(), quick=quick)
-            self.assertLess(f.status, 500)
-            self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 0)
-        f.sql('UPDATE g_gallery_contests SET contest_start=?', int(time.time()) - 60)
-        f.purge()
-        f.upload(album, 'open.jpg', jpeg(), quick=True)
+        route = f'app.php/gallery/album/{album}/upload'
+
+        def start(offset):
+            f.sql('UPDATE g_gallery_contests SET contest_start=?', int(time.time()) + offset)
+            f.purge()
+
+        # Keep an actual upload form and its valid token when the dates change.
+        start(-60)
+        form = f.visit(route).get_element_by_id('postform')
+        for offset in (86400, -90000):
+            start(offset)
+            self.assertFalse(f.visit(route).xpath('//form[@id="postform"]'))
+            for quick in (False, True):
+                with self.subTest(offset=offset, quick=quick):
+                    response = f.post_upload(form, [('outside.jpg', jpeg())], quick)
+                    self.assertEqual(f.status, 200)
+                    self.assertIn(b'You are not authorised to access this area.', response.read())
+                    self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 0)
+        start(-60)
+        response = f.post_upload(form, [('open.jpg', jpeg())], quick=True)
+        self.assertTrue(json.load(response)['files'][0].get('url'))
         self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images WHERE image_status=1'), 1)
-        f.sql('UPDATE g_gallery_contests SET contest_start=?', int(time.time()) - 90000)
-        f.purge()
-        f.upload(album, 'late.jpg', jpeg())
-        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 1)
 
     def test_accessible_subscription_pages(self):
         f, album = self.forum()

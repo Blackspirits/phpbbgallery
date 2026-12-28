@@ -978,16 +978,16 @@ class image
 
 			$rotate = $this->request->variable('rotate', array(0));
 			$rotate = (isset($rotate[0])) ? $rotate[0] : 0;
-			if (!$errors && $this->gallery_config->get('allow_rotate') && in_array($rotate, array(90, 180, 270), true))
+			if (!$errors && $this->gallery_config->get('allow_rotate') && $rotate)
 			{
 				$image_tools = new \phpbbgallery\core\file\file($this->request, $this->url, $this->gallery_config, 2);
 				$image_tools->set_image_options($this->gallery_config->get('max_filesize'), $this->gallery_config->get('max_height'), $this->gallery_config->get('max_width'));
 				$image_tools->set_image_data($this->url->path('upload') . $image_data['image_filename']);
 
-				$image_tools->rotate_image($rotate, false);
-				if (!$image_tools->rotated)
+				$rotation_error = $image_tools->rotate_image($rotate, false);
+				if ($rotation_error)
 				{
-					$errors[] = $this->language->lang($image_tools->image ? 'UPLOAD_IMAGE_SIZE_TOO_BIG' : 'INVALID_IMAGE');
+					$errors[] = $this->language->lang($rotation_error);
 				}
 				else
 				{

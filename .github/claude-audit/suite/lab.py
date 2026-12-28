@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import io
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -11,6 +12,7 @@ import sqlite3
 import subprocess
 import tempfile
 import time
+from unittest import SkipTest
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urljoin
 from urllib.request import build_opener, HTTPCookieProcessor, ProxyHandler, Request
@@ -25,6 +27,20 @@ SOURCE = Path('/opt/gallery')
 MODULES = ('core', 'acpimport', 'acpcleanup', 'exif')
 PHP = ['php', '-d', 'error_reporting=8191', '-d', 'memory_limit=512M']
 ADMIN = 'Aa1' + secrets.token_hex(12)
+
+
+@contextmanager
+def denied_access(path, read=False):
+    """Check that chmod is effective even when the runner has extra privileges."""
+    mode = path.stat().st_mode
+    try:
+        path.chmod(0 if read else 0o555)
+        if os.access(path, os.R_OK if read else os.W_OK):
+            raise SkipTest('chmod did not deny access. Run this case as an unprivileged user.')
+        yield
+    finally:
+        if path.exists():
+            path.chmod(mode)
 
 
 def php(cwd, *args, check=True, timeout=60):
@@ -216,20 +232,24 @@ class Forum:
                           ('albums_module' if mode == 'manage' else 'main_module') +
                           f'&mode={mode}&sid={self.sid()}' + extra)
 
-    def upload(self, album, name, data, quick=False):
-        doc = self.visit(f'app.php/gallery/album/{album}/upload')
-        if not doc.xpath('//form[@id="postform"]'):
-            return None, None
-        form = doc.get_element_by_id('postform')
-        fields = dict(form.form_values())
-        fields[form.xpath('.//input[@type="file"]/@name')[0]] = (name, data, 'image/jpeg')
-        fields['submit'] = 'Submit' if quick else 'Continue'
+    def post_upload(self, form, photos, quick=False):
+        fields = form.form_values()
+        key = form.xpath('.//input[@type="file"]/@name')[0]
+        fields.extend((key, (name, data, 'image/jpeg')) for name, data in photos)
+        fields.append(('submit', 'Submit' if quick else 'Continue'))
         body, ct = encode_multipart_formdata(fields)
         headers = {'Content-Type': ct}
         if quick:
             headers['X-Requested-With'] = 'XMLHttpRequest'
         time.sleep(1.05)
-        response = self.request(form.action, body, headers)
+        return self.request(form.action, body, headers)
+
+    def upload(self, album, name, data, quick=False):
+        doc = self.visit(f'app.php/gallery/album/{album}/upload')
+        if not doc.xpath('//form[@id="postform"]'):
+            return None, None
+        form = doc.get_element_by_id('postform')
+        response = self.post_upload(form, [(name, data)], quick)
         if quick:
             return form.fields.get('allow_comments'), json.load(response).get('files', [])
         doc = html.fromstring(response.read(), base_url=response.geturl())

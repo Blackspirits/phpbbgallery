@@ -478,23 +478,24 @@ class file
 	 *
 	 * @param $angle
 	 * @param $ignore_dimensions
+	 * @return string|null Language key on failure, null on success.
 	 */
 	public function rotate_image($angle, $ignore_dimensions)
 	{
 		if (!function_exists('imagerotate'))
 		{
 			$this->errors[] = array('ROTATE_IMAGE_FUNCTION', $angle);
-			return;
+			return 'ROTATE_IMAGE_FUNCTION';
 		}
-		if (($angle <= 0) || (($angle % 90) != 0))
+		if (!in_array($angle, array(90, 180, 270), true))
 		{
 			$this->errors[] = array('ROTATE_IMAGE_ANGLE', $angle);
-			return;
+			return 'ROTATE_IMAGE_ANGLE';
 		}
 
 		if (!$this->image && !$this->read_image())
 		{
-			return;
+			return 'INVALID_IMAGE';
 		}
 		if ((($angle / 90) % 2) == 1)
 		{
@@ -510,7 +511,7 @@ class file
 				{
 					$this->errors[] = array('ROTATE_IMAGE_HEIGHT');
 				}
-				return;
+				return 'UPLOAD_IMAGE_SIZE_TOO_BIG';
 			}
 			$new_width = $this->image_size['height'];
 			$this->image_size['height'] = $this->image_size['width'];
@@ -519,6 +520,7 @@ class file
 		$this->image = imagerotate($this->image, $angle, 0);
 
 		$this->rotated = (bool) $this->image;
+		return $this->rotated ? null : 'ROTATE_IMAGE_FUNCTION';
 	}
 
 	/**

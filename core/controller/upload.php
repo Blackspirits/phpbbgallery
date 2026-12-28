@@ -184,9 +184,10 @@ class upload
 			$mode = 'upload';
 		}
 
-		$comments_enabled = (bool) $this->gallery_config->get('allow_comments');
-		$can_choose_comments = $comments_enabled && $this->gallery_config->get('comment_user_control');
-		$default_comments = $can_choose_comments ? (bool) $this->gallery_user->get_data('user_allow_comments') : $comments_enabled;
+		// The global switch hides comments without changing each photo's preference.
+		$member_control = (bool) $this->gallery_config->get('comment_user_control');
+		$can_choose_comments = $member_control && $this->gallery_config->get('allow_comments');
+		$default_comments = !$member_control || $this->gallery_user->get_data('user_allow_comments');
 
 		// So let's see if we have AJAX and use jQuery shit.
 		// We are going to use ajax upload only for registered users.
@@ -249,43 +250,16 @@ class upload
 			}
 			$process->set_names($image_names);
 
-			$success = true;
-			foreach ($process->images as $image_id)
-			{
-				$success = $success && $process->update_image($image_id, !$this->auth->acl_check('i_approve', $album_id, $album_data['album_user_id']), $album_data['album_contest']);
-				if ($this->gallery_user->get_data('watch_own'))
-				{
-					$this->gallery_notification->add($image_id);
-				}
-			}
-
-			if ($this->auth->acl_check('i_approve', $album_id, $album_data['album_user_id']))
-			{
-				//$this->notification_helper->notify_album($album_id, $this->user->data['user_id']);
-				$data = array(
-					'targets'	=> array($this->user->data['user_id']),
-					'album_id'	=> $album_id,
-					'last_image'	=> end($process->images),
-				);
-				$this->notification_helper->new_image($data);
-			}
-			else
-			{
-				$target = array(
-					'album_id'	=>	$album_id,
-					'last_image'	=> end($process->images),
-					'uploader'		=> $this->user->data['user_id'],
-				);
-				$this->notification_helper->notify('approval', $target);
-			}
-			// ToDo - notifications!!!
-			//$phpbb_gallery_notification->send_notification('album', $album_id, $image_names[0]);
-			$this->image->handle_counter($process->images, true);
-			$this->album->update_info($album_id);
+			$approved = $this->auth->acl_check('i_approve', $album_id, $album_data['album_user_id']);
+			$saved = $this->finish_upload($album_id, $approved, $album_data['album_contest']);
 
 			// So if all is fine let's prepare response
 			$response = array();
-			foreach ($process->images as $ID)
+			foreach ($process->errors as $error)
+			{
+				$response[] = array('error' => $error);
+			}
+			foreach ($saved as $ID)
 			{
 				$response[] = array(
 					'url' => $this->helper->route('phpbbgallery_core_image', array('image_id' => $ID)),
@@ -352,7 +326,7 @@ class upload
 					trigger_error('FORM_INVALID');
 				}
 				//$process->set_rotating($this->request->variable('rotate', array(0)));
-				$process->set_allow_comments($can_choose_comments ? $this->request->variable('allow_comments', false) : $comments_enabled);
+				$process->set_allow_comments($can_choose_comments ? $this->request->variable('allow_comments', false) : $default_comments);
 
 				if ($this->misc->display_captcha('upload'))
 				{
@@ -532,51 +506,25 @@ class upload
 				$process->set_image_num($this->request->variable('image_num', 0));
 				$process->use_same_name($this->request->variable('same_name', false));
 
-				$success = true;
-				foreach ($process->images as $image_id)
-				{
-					$success = $success && $process->update_image($image_id, !$this->auth->acl_check('i_approve', $album_id, $album_data['album_user_id']), $album_data['album_contest']);
-					if ($this->gallery_user->get_data('watch_own'))
-					{
-						$this->gallery_notification->add($image_id);
-					}
-				}
-
-				$message = '';
+				$approved = $this->auth->acl_check('i_approve', $album_id, $album_data['album_user_id']);
+				$saved = $this->finish_upload($album_id, $approved, $album_data['album_contest']);
 				$error = implode('<br />', $process->errors);
-				if ($this->auth->acl_check('i_approve', $album_id, $album_data['album_user_id']))
+				$process->images = array_diff($process->images, $saved);
+				if ($saved)
 				{
-					$message .= (!$error) ? $this->language->lang('ALBUM_UPLOAD_SUCCESSFUL') : $this->language->lang('ALBUM_UPLOAD_SUCCESSFUL_ERROR', $error);
-					$meta_refresh_time = ($success) ? 3 : 20;
-					//$this->notification_helper->notify_album($album_id, $this->user->data['user_id']);
-					$data = array(
-						'targets'	=> array($this->user->data['user_id']),
-						'album_id'	=> (int) $album_id,
-						'last_image'	=> end($process->images),
-					);
-					$this->notification_helper->new_image($data);
+					$key = $approved ? 'ALBUM_UPLOAD_SUCCESSFUL' : 'ALBUM_UPLOAD_NEED_APPROVAL';
+					$message = $error ? $this->language->lang($key . '_ERROR', $error) : $this->language->lang($key);
+					if (empty($process->images))
+					{
+						$message .= '<br /><br />' . sprintf($this->language->lang('CLICK_RETURN_ALBUM'), '<a href="' . $album_backlink . '">', '</a>');
+						$this->url->meta_refresh($approved ? 3 : 20, $album_backlink);
+						trigger_error($message);
+					}
+					$error = $message;
 				}
-				else
-				{
-					$target = array(
-						'album_id'	=>	(int) $album_id,
-						'last_image'	=> end($process->images),
-						'uploader'		=> $this->user->data['user_id'],
-					);
-					$this->notification_helper->notify('approval', $target);
-					$message .= (!$error) ? $this->language->lang('ALBUM_UPLOAD_NEED_APPROVAL') : $this->language->lang('ALBUM_UPLOAD_NEED_APPROVAL_ERROR', $error);
-					$meta_refresh_time = 20;
-				}
-				$message .= '<br /><br />' . sprintf($this->language->lang('CLICK_RETURN_ALBUM'), '<a href="' . $album_backlink . '">', '</a>');
 
-				// ToDo - notifications!!!
-				//$phpbb_gallery_notification->send_notification('album', $album_id, $image_names[0]);
-
-				$this->image->handle_counter($process->images, true);
-				$this->album->update_info($album_id);
-
-				$this->url->meta_refresh($meta_refresh_time, $album_backlink);
-				trigger_error($message);
+				// Offer only pending images again. Successful uploads must not be submitted twice.
+				$username = $this->request->variable('username', '', true);
 			}
 
 			$num_images = 0;
@@ -610,6 +558,56 @@ class upload
 			));
 		}
 		return $this->helper->render('gallery/posting_body.html', $page_title);
+	}
+
+	/**
+	 * Finish each image independently. Only completed uploads count or trigger notifications.
+	 */
+	private function finish_upload($album_id, $approved, $contest)
+	{
+		$process = $this->gallery_upload;
+		$saved = array();
+		foreach ($process->images as $image_id)
+		{
+			if ($process->update_image($image_id, !$approved, $contest))
+			{
+				$saved[] = $image_id;
+			}
+			else
+			{
+				// Preserve the submitted values on the retry form without writing them to the database.
+				$process->image_data[$image_id]['image_name'] = $process->get_name();
+				$process->image_data[$image_id]['image_desc'] = $process->get_description();
+			}
+		}
+
+		if (!$saved)
+		{
+			return $saved;
+		}
+		if ($this->gallery_user->get_data('watch_own'))
+		{
+			$this->gallery_notification->add($saved);
+		}
+
+		$data = array(
+			'album_id'	=> (int) $album_id,
+			'last_image'	=> end($saved),
+		);
+		if ($approved)
+		{
+			$data['targets'] = array($this->user->data['user_id']);
+			$this->notification_helper->new_image($data);
+		}
+		else
+		{
+			$data['uploader'] = $this->user->data['user_id'];
+			$this->notification_helper->notify('approval', $data);
+		}
+
+		$this->image->handle_counter($saved, true);
+		$this->album->update_info($album_id);
+		return $saved;
 	}
 
 	private function check_fs()

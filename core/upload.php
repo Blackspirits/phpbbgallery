@@ -482,7 +482,13 @@ class upload
 		extract($this->phpbb_dispatcher->trigger_event('phpbbgallery.core.upload.update_image_before', compact($vars)));
 
 		// Rotate image
-		if (!$this->prepare_file_update($image_id))
+		$changed = $this->prepare_file_update($image_id);
+		if ($changed === null)
+		{
+			// A refused rotation must leave this upload pending, including its metadata.
+			return false;
+		}
+		if (!$changed)
 		{
 			/**
 			* Event upload image update
@@ -615,7 +621,7 @@ class upload
 	 * You can still rotate the image there.
 	 *
 	 * @param $image_id
-	 * @return mixed
+	 * @return bool|null True if rotated, false if unchanged, null if the requested change failed.
 	 */
 	public function prepare_file_update($image_id)
 	{
@@ -625,17 +631,17 @@ class upload
 		// Rotate the image
 		if ($this->gallery_config->get('allow_rotate') && $this->get_rotating())
 		{
-			$this->tools->rotate_image($this->get_rotating(), false);
-			if (!$this->tools->rotated)
+			$rotation_error = $this->tools->rotate_image($this->get_rotating(), false);
+			if ($rotation_error)
 			{
-				$this->new_error($this->language->lang($this->tools->image ? 'UPLOAD_IMAGE_SIZE_TOO_BIG' : 'INVALID_IMAGE'));
-				return false;
+				$this->new_error($this->language->lang($rotation_error));
+				return null;
 			}
 			$size = $this->tools->replace_image($this->gallery_config->get('jpg_quality'), $this->gallery_config->get('max_filesize'), $write_error);
 			if ($size === false)
 			{
 				$this->new_error($this->language->lang($write_error));
-				return false;
+				return null;
 			}
 			$this->image_data[$image_id]['filesize_upload'] = $size;
 			$this->tools->delete_cache($this->image_data[$image_id]['image_filename']);
@@ -812,10 +818,6 @@ class upload
 		if (!isset($this->file_rotating[$this->file_count]))
 		{
 			// If the template is still outdated, you'd get an error here...
-			return 0;
-		}
-		if (($this->file_rotating[$this->file_count] % 90) != 0)
-		{
 			return 0;
 		}
 		return $this->file_rotating[$this->file_count];
