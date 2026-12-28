@@ -1,0 +1,41 @@
+name: Identify the failing phpBB integration case
+on:
+    push:
+        branches: [review/pr3-194a0b6-ci-check]
+
+permissions:
+    actions: read
+
+jobs:
+    identify:
+        if: github.repository == 'Blackspirits/phpbbgallery' && github.actor == github.repository_owner
+        runs-on: ubuntu-latest
+        timeout-minutes: 3
+        steps:
+            - name: Identify failed tests in the first attempt at 194a0b6
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  python3 - <<'PY'
+                  import json, re, subprocess
+                  def query(route):
+                      return subprocess.check_output(['gh', 'api', 'repos/Blackspirits/phpbbgallery/actions/' + route], stderr=subprocess.DEVNULL)
+                  job = json.loads(query('jobs/161754047393'))
+                  assert job['run_id'] == 52302940174 and job['conclusion'] == 'failure'
+                  assert job['head_sha'] == '194a0b617acf112b38c6dff6907404eb146330c9'
+                  log = query('jobs/161754047393/logs').decode('utf-8', 'replace')
+                  # Surface only test names and locations, never the raw log or user data.
+                  cases = sorted(set(re.findall(r'(?:FAIL|ERROR): (test_[A-Za-z0-9_]{2,130}) ', log)))
+                  frames = re.findall(r'File "(?:/[^"]*/)?(test_[A-Za-z0-9_]+[.]py|lab[.]py|web[.]py)", line (\d{1,5})', log)
+                  for name in cases:
+                      print('::notice::Failed case ' + name)
+                  for filename, line in frames[-14:]:
+                      print('::notice::Test frame ' + filename + ' line ' + line)
+                  for failure in sorted(set(re.findall(r'(?:^| )([A-Za-z]{2,40}Error|[A-Za-z]{2,40}Exception): ', log))):
+                      print('::notice::Exception ' + failure)
+                  for actual, expected in re.findall(r'AssertionError: (\d{1,10}) != (\d{1,10})\s', log):
+                      print('::notice::Numeric assertion ' + actual + ' != ' + expected)
+                  for total in re.findall(r'Ran (\d{1,5}) tests? in ', log):
+                      print('::notice::Cases executed ' + total)
+                  assert cases or frames
+                  PY
