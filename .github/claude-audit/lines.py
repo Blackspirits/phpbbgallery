@@ -612,16 +612,18 @@ def publish(folder,blocks):
         limits.append('- **'+part+'** · '+clean(data['limits']))
     check(len(notes)==len(blocks),'Missing review notes')
     run=f"https://github.com/{REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+    original=f'https://github.com/{REPO}/actions/runs/52306904531'
     pr=f'https://github.com/{REPO}/pull/'
     check(len(fixes)==94 and set(fixes)=={k for v in FIXES.values() for k in v},'Incomplete set of verdicts')
     lines=[f'### [Claude Code · revisão e testes]({run}) · PR #3 · \x60{HEAD[:7]}\x60',
            f'**117 ficheiros, 8 134 linhas adicionadas e 2 202 removidas**. Os 376 trechos entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Cada grupo declarou ter avaliado todas as linhas e deu uma conclusão por bloco. Esta verificação de cobertura não garante ausência de falhas.',
+           f'Os [primeiros 15 grupos]({original}) concluíram a análise. O contador da ferramenta de CI falhou antes de guardar as medições desse grupo. Após corrigir o contador, a revisão de CI e os seus testes foram repetidos no mesmo código. A publicação voltou a validar os 16 relatórios.',
            '### Possíveis regressões e outros pontos a confirmar']
     lines.extend(['- '+s for s in issues] or ['Sem problema adicional assinalado pelos revisores.'])
     for prefix,title,link in [('F','44 pontos originais','2#issuecomment-8093050260'),('O','18 observações anteriores','3#issuecomment-8146133027'),('R','Riscos anteriores e cenários adicionais','3#issuecomment-8147582819'),('A','Outros pontos de 984139d','3#issuecomment-8148833412'),('T','Verificações adicionais e alterações mais recentes','3#issuecomment-8151984652')]:
         lines.extend(['### ['+title+']('+pr+link+')','\n'.join(fixes[k] for k in sorted(fixes) if k.startswith(prefix))])
     lines.extend(['### Ensaios iniciados por Claude Code',
-           'Os conjuntos de testes em Linux podem sobrepor-se. A lista com os resultados está nos [resumos da revisão]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52306584056).',
+           'Os conjuntos de testes em Linux podem sobrepor-se. A lista com os resultados está nos [resumos dos 15 grupos]('+original+') e no [grupo de CI]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52306584056).',
            '| Grupo | Passaram | Falharam ou deram erro | Ignorados |\n|---|---:|---:|---:|\n'+'\n'.join(proof),
            '### Âmbito e limites','\n'.join(limits)])
     intro='\n\n'.join(lines)
@@ -633,10 +635,10 @@ def publish(folder,blocks):
             details.append('- {id} −{old} / +{new} · '.format(**b)+notes[b['id']])
     appendix='\n\n<details><summary>Conclusões por bloco · linhas na base (−) e no PR (+)</summary>\n'+'\n'.join(details)+'\n\n</details>'
     if len(intro)+len(appendix)>64000:
-        appendix='\n\nAs conclusões individuais estão nos [resumos dos grupos]('+run+').\n\n'+'\n'.join(
+        appendix='\n\nAs conclusões individuais estão nos [resumos dos 15 grupos]('+original+') e no [grupo de CI]('+run+').\n\n'+'\n'.join(
             '- \x60'+path+'\x60 · '+', '.join(b['id'] for b in blocks if b['path']==path) for path in dict.fromkeys(b['path'] for b in blocks))
     if len(intro)+len(appendix)>65000:
-        appendix='\n\nNotas individuais nos [resumos dos grupos]('+run+').'
+        appendix='\n\nNotas individuais nos [resumos dos 15 grupos]('+original+') e no [grupo de CI]('+run+').'
     check(len(intro+appendix)<=65000,'Comment too large')
     return intro+appendix
 

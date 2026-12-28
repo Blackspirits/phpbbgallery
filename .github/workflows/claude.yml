@@ -1,6 +1,6 @@
 name: Claude Code audit
 
-run-name: "Claude Code · PR #3 · ebb33d5 · Revisão linha a linha com testes"
+run-name: "Claude Code · PR #3 · ebb33d5 · Verificação de CI e parecer dos 16 grupos"
 on:
   workflow_dispatch:
     inputs:
@@ -33,7 +33,7 @@ jobs:
       fail-fast: false
       max-parallel: 5
       matrix:
-        part: [funcionais, importacao, testes-importacao, limpeza, testes-limpeza, albuns, concursos, envio, rotacao, integracao, imagens-gestao, exif, ci, phpunit, publicacao, idiomas]
+        part: [ci]
     env:
       PART: ${{ matrix.part }}
     steps:
@@ -253,8 +253,9 @@ jobs:
   publish:
     needs: review
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     steps:
@@ -264,10 +265,41 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Collect the sixteen reports from this run only
+      - name: Check that the other fifteen reports match the pinned workflow and PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I - <<'PY'
+          import json, os, runpy, subprocess, time
+          m=runpy.run_path('.github/claude-audit/lines.py')
+          m['guard']()
+          def get(path):
+              return json.loads(subprocess.check_output(['gh','api','repos/Blackspirits/phpbbgallery/actions/runs/52306904531'+path]))
+          expected={'lines-'+group for group in m['GROUPS'] if group!='ci'}
+          for _ in range(32):
+              previous=get('')
+              assert previous['head_sha']=='4ebde8ff853a4b42c519802acd06b1e23ca8eb6c'
+              assert previous['event']=='workflow_dispatch' and previous['actor']['login']=='Blackspirits'
+              assert previous['run_attempt']==1
+              artifacts=get('/artifacts?per_page=100')['artifacts']
+              if previous['status']=='completed':
+                  assert len(artifacts)==15 and {a['name'] for a in artifacts if not a['expired']}==expected
+                  break
+              time.sleep(20)
+          else: raise SystemExit('The first run has not finished yet')
+          PY
+      - name: Collect the other fifteen validated reports on the same Gallery commit
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
+          github-token: ${{ github.token }}
+          run-id: 52306904531
           pattern: lines-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/responses
+      - name: Collect the validated CI report from this run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: lines-ci
           merge-multiple: true
           path: ${{ runner.temp }}/responses
       - name: Confirm every range and publish a single comment if the PR is unchanged

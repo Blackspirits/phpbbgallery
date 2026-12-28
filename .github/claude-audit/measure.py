@@ -37,7 +37,7 @@ def measure(part):
     import xml.etree.ElementTree as ET
     from lab import HERE, SOURCE, php
     tests = {}
-    data = {'php': php(HERE, '-r', 'echo PHP_VERSION;').stdout, 'tests': tests}
+    data = {'php': php(HERE, '-r', 'echo PHP_VERSION;').stdout, 'tests': tests, 'executed': 0}
     if GROUPS[part]:
         suite = unittest.defaultTestLoader.loadTestsFromNames(GROUPS[part])
 
