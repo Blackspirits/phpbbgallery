@@ -113,7 +113,6 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		}
 
 		$this->logout();
-		$this->logout();
 	}
 
 	/**
@@ -142,14 +141,13 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		$crawler = self::request('GET', 'app.php/gallery/image/1');
 		if ($option == 1)
 		{
-			$this->assertContains($this->lang('POST_COMMENT'), $crawler->text());
+			$this->assertStringContainsString($this->lang('POST_COMMENT'), $crawler->text());
 		}
 		else
 		{
-			$this->assertNotContains($this->lang('POST_COMMENT'), $crawler->text());
+			$this->assertStringNotContainsString($this->lang('POST_COMMENT'), $crawler->text());
 		}
 
-		$this->logout();
 		$this->logout();
 	}
 	/**
@@ -179,13 +177,12 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		$crawler = self::request('GET', 'ucp.php?i=-phpbbgallery-core-ucp-settings_module&mode=manage&sid' . $this->sid);
 		if ($option == 1)
 		{
-			$this->assertContains($this->lang('USER_ALLOW_COMMENTS'), $crawler->text());
+			$this->assertStringContainsString($this->lang('USER_ALLOW_COMMENTS'), $crawler->text());
 		}
 		else
 		{
-			$this->assertNotContains($this->lang('USER_ALLOW_COMMENTS'), $crawler->text());
+			$this->assertStringNotContainsString($this->lang('USER_ALLOW_COMMENTS'), $crawler->text());
 		}
-		$this->logout();
 		$this->logout();
 	}
 	public function test_anon_comment()
@@ -206,15 +203,14 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		// Should be updated
 		$this->assertContainsLang('GALLERY_CONFIG_UPDATED', $crawler->text());
 		$this->logout();
-		$this->logout();
 
 		$this->add_lang_ext('phpbbgallery/core', 'gallery');
 		$this->add_lang('common');
 		$crawler = self::request('GET', 'app.php/gallery/image/1');
-		$this->assertContains($this->lang('CONFIRM_CODE'), $crawler->filter('html')->text());
+		$this->assertStringContainsString($this->lang('CONFIRM_CODE'), $crawler->filter('html')->text());
 
 		$crawler = self::request('GET', 'app.php/gallery/comment/1/add/0');
-		$this->assertContains($this->lang('CONFIRM_CODE'), $crawler->filter('html')->text());
+		$this->assertStringContainsString($this->lang('CONFIRM_CODE'), $crawler->filter('html')->text());
 	}
 	public function test_comment_user()
 	{
@@ -234,14 +230,13 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		// Should be updated
 		$this->assertContainsLang('GALLERY_CONFIG_UPDATED', $crawler->text());
 		$this->logout();
-		$this->logout();
 
 		$this->login('testuser1');
 		$this->add_lang('common');
 		$this->add_lang_ext('phpbbgallery/core', 'gallery');
 		$crawler = self::request('GET', 'app.php/gallery/image/1');
 
-		$form = $crawler->selectButton('submit')->form();
+		$form = $crawler->filter('#qr_postform')->selectButton('submit')->form();
 		$form['message'] = 'Test comment that should be seen';
 
 		$crawler = self::submit($form);
@@ -249,7 +244,7 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		$this->assertContainsLang('COMMENT_STORED', $crawler->text());
 
 		$crawler = self::request('GET', 'app.php/gallery/image/1');
-		$this->assertContains('Test comment that should be seen', $crawler->text());
+		$this->assertStringContainsString('Test comment that should be seen', $crawler->text());
 
 		$this->logout();
 	}
@@ -270,7 +265,6 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		$crawler = self::submit($form);
 		// Should be updated
 		$this->assertContainsLang('GALLERY_CONFIG_UPDATED', $crawler->text());
-		$this->logout();
 		$this->logout();
 
 		$this->login('testuser1');
@@ -312,7 +306,6 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		// Should be updated
 		$this->assertContainsLang('GALLERY_CONFIG_UPDATED', $crawler->text());
 		$this->logout();
-		$this->logout();
 
 		$this->add_lang_ext('phpbbgallery/core', 'gallery');
 		$crawler = self::request('GET', 'app.php/gallery/image/1');
@@ -342,7 +335,6 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		$crawler = self::submit($form);
 		// Should be updated
 		$this->assertContainsLang('GALLERY_CONFIG_UPDATED', $crawler->text());
-		$this->logout();
 		$this->logout();
 
 		$this->login('testuser1');
@@ -384,7 +376,6 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		// Should be updated
 		$this->assertContainsLang('GALLERY_CONFIG_UPDATED', $crawler->text());
 		$this->logout();
-		$this->logout();
 
 		$this->login('testuser1');
 		$this->add_lang_ext('phpbbgallery/core', 'gallery');
@@ -425,7 +416,6 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		// Should be updated
 		$this->assertContainsLang('GALLERY_CONFIG_UPDATED', $crawler->text());
 		$this->logout();
-		$this->logout();
 
 		$this->login();
 		$this->admin_login();
@@ -446,14 +436,13 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		$this->assertContainsLang('GALLERY_CONFIG_UPDATED', $crawler->text());
 
 		$this->logout();
-		$this->logout();
 
 		// Test
 		$this->login('testuser1');
 		$this->add_lang_ext('phpbbgallery/core', 'gallery');
 		$crawler = self::request('GET', 'app.php/gallery/image/1');
 
-		$form = $crawler->selectButton('submit')->form();
+		$form = $crawler->filter('#qr_postform')->selectButton('submit')->form();
 		$form['message'] = 'Test comment that should be seen';
 
 		$crawler = self::submit($form);
@@ -476,7 +465,6 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		// Should be updated
 		$this->assertContainsLang('GALLERY_CONFIG_UPDATED', $crawler->text());
 
-		$this->logout();
 		$this->logout();
 
 	}
@@ -505,18 +493,17 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 
 		// test
 		$this->logout();
-		$this->logout();
 
 		$this->login('testuser1');
 		$this->add_lang_ext('phpbbgallery/core', 'gallery');
 		$crawler = self::request('GET', 'app.php/gallery/image/1');
 		if ($option == 1)
 		{
-			$this->assertContains($this->lang('RATING'), $crawler->text());
+			$this->assertStringContainsString($this->lang('RATING'), $crawler->text());
 		}
 		else
 		{
-			$this->assertNotContains($this->lang('RATING'), $crawler->text());
+			$this->assertStringNotContainsString($this->lang('RATING'), $crawler->text());
 		}
 		$this->logout();
 	}
@@ -549,7 +536,6 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 
 		// test
 		$this->logout();
-		$this->logout();
 
 		$this->login('testuser1');
 		$this->add_lang_ext('phpbbgallery/core', 'gallery');
@@ -573,7 +559,6 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 
 		// test
 		$this->logout();
-		$this->logout();
 	}
 	public function test_rate()
 	{
@@ -591,7 +576,7 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		$url = $this->get_url_from_meta($meta);
 		$crawler = self::request('GET', substr($url, 1));
 
-		$this->assertContains('rating, your rating:', $crawler->text());
+		$this->assertStringContainsString('rating, your rating:', $crawler->text());
 		$this->logout();
 	}
     // END BASIC GALLERY SETTINGS TESTS
@@ -1127,15 +1112,14 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		{
 			if ($state)
 			{
-				$this->assertContains($test, $object->text());
+				$this->assertStringContainsString($test, $object->text());
 			}
 			else
 			{
-				$this->assertNotContains($test, $object->text());
+				$this->assertStringNotContainsString($test, $object->text());
 			}
 		}
 
-		$this->logout();
 		$this->logout();
 	}
 
@@ -1287,17 +1271,16 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 
 		// Test
 		$crawler = self::request('GET', 'app.php/gallery/album/1');
-		$this->assertContains($first, $crawler->filter('div.polaroid')->eq(0)->text());
-		$this->assertContains($second, $crawler->filter('div.polaroid')->eq(1)->text());
-		$this->assertContains($third, $crawler->filter('div.polaroid')->eq(2)->text());
+		$this->assertStringContainsString($first, $crawler->filter('div.polaroid')->eq(0)->text());
+		$this->assertStringContainsString($second, $crawler->filter('div.polaroid')->eq(1)->text());
+		$this->assertStringContainsString($third, $crawler->filter('div.polaroid')->eq(2)->text());
 
 		$url = $crawler->filter('div.polaroid')->eq(1)->filter('p')->filter('a')->attr('href');
 		$crawler = self::request('GET', substr($url,1));
 
-		$this->assertContains($first, $crawler->filter('div.image_prev_image')->text());
-		$this->assertContains($third, $crawler->filter('div.image_next_image')->text());
+		$this->assertStringContainsString($first, $crawler->filter('div.image_prev_image')->text());
+		$this->assertStringContainsString($third, $crawler->filter('div.image_next_image')->text());
 
-		$this->logout();
 		$this->logout();
 
 	}
@@ -1325,7 +1308,7 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 
 		$crawler = self::request('GET', $upload_url);
 
-		$this->assertContains('This album has reached the quota of images. You cannot upload images anymore.', $crawler->text());
+		$this->assertStringContainsString('This album has reached the quota of images. You cannot upload images anymore.', $crawler->text());
 
 		// Change option
 		$crawler = self::request('GET', 'adm/index.php?i=-phpbbgallery-core-acp-config_module&mode=main&sid=' . $this->sid);
@@ -1337,7 +1320,6 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		// Should be updated
 		$this->assertContainsLang('GALLERY_CONFIG_UPDATED', $crawler->text());
 
-		$this->logout();
 		$this->logout();
 
 	}*/
@@ -1365,7 +1347,6 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		// Test
 		$crawler = self::request('GET', 'app.php/gallery');
 		$this->assertEquals($option, $crawler->filter('div.polaroid')->eq(0)->filter('img')->count());
-		$this->logout();
 		$this->logout();
 
 	}
@@ -1406,15 +1387,14 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		{
 			if ($state)
 			{
-				$this->assertContains($test, $object->text());
+				$this->assertStringContainsString($test, $object->text());
 			}
 			else
 			{
-				$this->assertNotContains($test, $object->text());
+				$this->assertStringNotContainsString($test, $object->text());
 			}
 		}
 
-		$this->logout();
 		$this->logout();
 	}
 	// END SEARCH SETTINGS
@@ -1462,7 +1442,6 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		$crawler = self::request('GET', $upload_url);
 		$this->assertEquals(1, $crawler->filter('input#files')->count());
 		$this->logout();
-		$this->logout();
 	}
 	public function test_max_filesize()
 	{
@@ -1491,7 +1470,7 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		$form['files'] = array(__DIR__ . '/images/valid.jpg');
 		$crawler = self::submit($form);
 
-		$this->assertContains($this->lang('BAD_UPLOAD_FILE_SIZE'), $crawler->filter('p.error')->text());
+		$this->assertStringContainsString($this->lang('BAD_UPLOAD_FILE_SIZE'), $crawler->filter('p.error')->text());
 
 		$crawler = self::request('GET', 'adm/index.php?i=-phpbbgallery-core-acp-config_module&mode=main&sid=' . $this->sid);
 		$form = $crawler->selectButton('submit')->form();
@@ -1501,7 +1480,6 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		$crawler = self::submit($form);
 		// Should be updated
 		$this->assertContainsLang('GALLERY_CONFIG_UPDATED', $crawler->text());
-		$this->logout();
 		$this->logout();
 	}
 	public function test_max_size_allow_resize()
@@ -1542,18 +1520,17 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 
 		//$crawler = self::request('GET', 'app.php/gallery/album/1');
 		$meta = $crawler->filter('meta[http-equiv="refresh"]')->attr('content');
-		$this->assertContains('app.php/gallery/album/1', $meta);
+		$this->assertStringContainsString('app.php/gallery/album/1', $meta);
 
 		$url = $this->get_url_from_meta($meta);
 		$crawler = self::request('GET', substr($url, 1));
 
 		$url = $crawler->filter('a:contains("This should be resized")')->attr('href');
-		$image_array = getimagesize('http://localhost' . $url . '/source');
+		$image_array = getimagesize(self::$root_url . ltrim($url, '/') . '/source');
 
 		$this->assertEquals(150, $image_array[0]);
 		$this->assertEquals(100, $image_array[1]);
 
-		$this->logout();
 		$this->logout();
 	}
 	/*public function test_max_size_dont_allow_resize()
@@ -1584,7 +1561,7 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		$form = $crawler->selectButton($this->lang('CONTINUE'))->form();
 		$form['files'] = array(__DIR__ . '/images/valid.jpg');
 		$crawler = self::submit($form);
-		$this->assertContains($this->lang('UPLOAD_IMAGE_SIZE_TOO_BIG'), $crawler->filter('p.error')->text());
+		$this->assertStringContainsString($this->lang('UPLOAD_IMAGE_SIZE_TOO_BIG'), $crawler->filter('p.error')->text());
 
 		// Change option
 		$crawler = self::request('GET', 'adm/index.php?i=-phpbbgallery-core-acp-config_module&mode=main&sid=' . $this->sid);
@@ -1597,7 +1574,6 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		$crawler = self::submit($form);
 		// Should be updated
 		$this->assertContainsLang('GALLERY_CONFIG_UPDATED', $crawler->text());
-		$this->logout();
 		$this->logout();
 	}*/
 	/**
@@ -1644,13 +1620,13 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		$this->assertContainsLang('ALBUM_UPLOAD_SUCCESSFUL', $crawler->text());
 
 		$meta = $crawler->filter('meta[http-equiv="refresh"]')->attr('content');
-		$this->assertContains('app.php/gallery/album/1', $meta);
+		$this->assertStringContainsString('app.php/gallery/album/1', $meta);
 
 		$url = $this->get_url_from_meta($meta);
 		$crawler = self::request('GET', substr($url, 1));
 
 		$url = $crawler->filter('a:contains("Rotate test")')->eq(0)->attr('href');
-		$image_array = getimagesize('http://localhost' . $url . '/source');
+		$image_array = getimagesize(self::$root_url . ltrim($url, '/') . '/source');
 		if ($option == 1)
 		{
 			$this->assertEquals(300, $image_array[0]);
@@ -1662,7 +1638,6 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 			$this->assertEquals(300, $image_array[1]);
 		}
 
-		$this->logout();
 		$this->logout();
 	}
 
@@ -1703,7 +1678,7 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 
 		//$crawler = self::request('GET', 'app.php/gallery/album/1');
 		$meta = $crawler->filter('meta[http-equiv="refresh"]')->attr('content');
-		$this->assertContains('app.php/gallery/album/1', $meta);
+		$this->assertStringContainsString('app.php/gallery/album/1', $meta);
 
 		$url = $this->get_url_from_meta($meta);
 		$crawler = self::request('GET', substr($url, 1));
@@ -1727,7 +1702,6 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		// Should be updated
 		$this->assertContainsLang('GALLERY_CONFIG_UPDATED', $crawler->text());
 
-		$this->logout();
 		$this->logout();
 	}*/
 	/**
@@ -1770,9 +1744,8 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		}
 		else
 		{
-			$this->assertContains($this->lang('DISALLOWED_EXTENSION', 'gif'), $crawler->filter('p.error')->text());
+			$this->assertStringContainsString($this->lang('DISALLOWED_EXTENSION', 'gif'), $crawler->filter('p.error')->text());
 		}
-		$this->logout();
 		$this->logout();
 	}*/
 	/**
@@ -1815,9 +1788,8 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		}
 		else
 		{
-			$this->assertContains($this->lang('DISALLOWED_EXTENSION', 'jpg'), $crawler->filter('p.error')->text());
+			$this->assertStringContainsString($this->lang('DISALLOWED_EXTENSION', 'jpg'), $crawler->filter('p.error')->text());
 		}
-		$this->logout();
 		$this->logout();
 	}*/
 	/**
@@ -1860,9 +1832,8 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		}
 		else
 		{
-			$this->assertContains($this->lang('DISALLOWED_EXTENSION', 'png'), $crawler->filter('p.error')->text());
+			$this->assertStringContainsString($this->lang('DISALLOWED_EXTENSION', 'png'), $crawler->filter('p.error')->text());
 		}
-		$this->logout();
 		$this->logout();
 	}*/
 	/**
@@ -1905,9 +1876,8 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		}
 		else
 		{
-			$this->assertContains($this->lang('DISALLOWED_EXTENSION', 'webp'), $crawler->filter('p.error')->text());
+			$this->assertStringContainsString($this->lang('DISALLOWED_EXTENSION', 'webp'), $crawler->filter('p.error')->text());
 		}
-		$this->logout();
 		$this->logout();
 	}*/
 	/**
@@ -1950,9 +1920,8 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		}
 		else
 		{
-			$this->assertContains($this->lang('DISALLOWED_EXTENSION', 'zip'), $crawler->filter('p.error')->text());
+			$this->assertStringContainsString($this->lang('DISALLOWED_EXTENSION', 'zip'), $crawler->filter('p.error')->text());
 		}
-		$this->logout();
 		$this->logout();
 	}*/
 	/*public function test_description_length()
@@ -1987,7 +1956,7 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		);
 		$crawler = self::submit($form);
 
-		$this->assertContains($this->lang('DESC_TOO_LONG'), $crawler->text());
+		$this->assertStringContainsString($this->lang('DESC_TOO_LONG'), $crawler->text());
 
 		$crawler = self::request('GET', 'app.php/gallery/image/1/edit');
 		$form = $crawler->selectButton($this->lang['SUBMIT'])->form();
@@ -1996,7 +1965,7 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		);
 		$crawler = self::submit($form);
 
-		$this->assertContains($this->lang('DESC_TOO_LONG'), $crawler->text());
+		$this->assertStringContainsString($this->lang('DESC_TOO_LONG'), $crawler->text());
 		$crawler = self::request('GET', 'adm/index.php?i=-phpbbgallery-core-acp-config_module&mode=main&sid=' . $this->sid);
 		$form = $crawler->selectButton('submit')->form();
 		$form->setValues(array(
@@ -2022,7 +1991,6 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 
 		$this->assertContainsLang('ALBUM_UPLOAD_SUCCESSFUL', $crawler->text());
 
-		$this->logout();
 		$this->logout();
 	}*/
 	/**
@@ -2060,7 +2028,6 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 			$this->assertEquals(0, $crawler->filter('div.image_prev_image')->filter('img')->count());
 		}
 		$this->logout();
-		$this->logout();
 	}
 	/**
 	* @dataProvider yes_no_data
@@ -2088,14 +2055,13 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 
 		if ($option == 1)
 		{
-			$this->assertContains($this->lang('IMAGE_URL'), $crawler->text());
+			$this->assertStringContainsString($this->lang('IMAGE_URL'), $crawler->text());
 		}
 		else
 		{
-			$this->assertNotContains($this->lang('IMAGE_URL'), $crawler->text());
+			$this->assertStringNotContainsString($this->lang('IMAGE_URL'), $crawler->text());
 		}
 
-		$this->logout();
 		$this->logout();
 	}
 	// END IMAGE SETTINGS
@@ -2163,7 +2129,6 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		$this->assertContainsLang('GALLERY_CONFIG_UPDATED', $crawler->text());
 
 		$this->logout();
-		$this->logout();
 	}*/
 	// END THUMBNAIL SETTINGS
 
@@ -2194,7 +2159,7 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		if ($has_link)
 		{
 			$link = $crawler->filter('div#image')->filter('a')->attr('href');
-			$this->assertContains($search, $link);
+			$this->assertStringContainsString($search, $link);
 		}
 		else
 		{
@@ -2304,14 +2269,13 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		{
 			if ($response)
 			{
-				$this->assertContains($test, $crawler->text());
+				$this->assertStringContainsString($test, $crawler->text());
 			}
 			else
 			{
-				$this->assertNotContains($test, $crawler->text());
+				$this->assertStringNotContainsString($test, $crawler->text());
 			}
 		}
-		$this->logout();
 		$this->logout();
 	}
 	/**
@@ -2339,11 +2303,11 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		$crawler = self::request('GET', 'app.php/gallery');
 		if ($option == 1)
 		{
-			$this->assertNotContains('display: none;', $crawler->filter('div#recent-comments')->attr('style'));
+			$this->assertStringNotContainsString('display: none;', $crawler->filter('div#recent-comments')->attr('style'));
 		}
 		else
 		{
-			$this->assertContains('display: none;', $crawler->filter('div#recent-comments')->attr('style'));
+			$this->assertStringContainsString('display: none;', $crawler->filter('div#recent-comments')->attr('style'));
 		}
 	}*/
 	/*public function test_prepare_rrc_gindex_pegas()
@@ -2375,9 +2339,8 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		$url = $this->get_url_from_meta($meta);
 		$crawler = self::request('GET', substr($url, 1));
 
-		$this->assertContains('Image in Personal album', $crawler->text());
+		$this->assertStringContainsString('Image in Personal album', $crawler->text());
 
-		$this->logout();
 		$this->logout();
 	}*/
 	/**
@@ -2406,18 +2369,17 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		if ($option == 1)
 		{
 			$crawler = self::request('GET', 'app.php/gallery/search/recent');
-			$this->assertContains('Image in Personal album', $crawler->text());
+			$this->assertStringContainsString('Image in Personal album', $crawler->text());
 			$crawler = self::request('GET', 'app.php/gallery/search/random');
-			$this->assertContains('Image in Personal album', $crawler->text());
+			$this->assertStringContainsString('Image in Personal album', $crawler->text());
 		}
 		else
 		{
 			$crawler = self::request('GET', 'app.php/gallery/search/recent');
-			$this->assertNotContains('Image in Personal album', $crawler->text());
+			$this->assertStringNotContainsString('Image in Personal album', $crawler->text());
 			$crawler = self::request('GET', 'app.php/gallery/search/random');
-			$this->assertNotContains('Image in Personal album', $crawler->text());
+			$this->assertStringNotContainsString('Image in Personal album', $crawler->text());
 		}
-		$this->logout();
 		$this->logout();
 	}
 	// END RRC GINDEX TESTS*/
@@ -2459,7 +2421,6 @@ class phpbbgallery_beta_test extends phpbbgallery_base
 		// Should be updated
 		$this->assertContainsLang('GALLERY_CONFIG_UPDATED', $crawler->text());
 
-		$this->logout();
 		$this->logout();
 	}
 	// END PHPBB INTEGRATION

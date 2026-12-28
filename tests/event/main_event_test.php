@@ -232,6 +232,12 @@ class main_event_test extends \phpbb_database_test_case
 		$this->config['phpbb_gallery_rrc_profile_items'] = 3;
 		$this->config['phpbb_gallery_profile_user_images'] = $profile_user_images;
 		$this->set_listener();
+		if (!$profile_mode && !$profile_user_images)
+		{
+			$this->gallery_search->expects($this->never())->method('random');
+			$this->gallery_search->expects($this->never())->method('recent');
+			$this->template->expects($this->never())->method('assign_vars');
+		}
 		if ($profile_mode == 2 || $profile_mode == 3)
 		{
 			$this->gallery_search->expects($this->once())

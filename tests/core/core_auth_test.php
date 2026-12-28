@@ -238,7 +238,12 @@ class core_auth_test extends core_base
 		$sql = 'SELECT user_permissions FROM phpbb_gallery_users WHERE user_id = ' . $user_id;
 		$result = $this->db->sql_query($sql);
 		$row = $this->db->sql_fetchrow($result);
-		if ($expected1 !== null)
+		$this->db->sql_freeresult($result);
+		if ($expected1 === null)
+		{
+			$this->assertFalse($row);
+		}
+		else
 		{
 			$this->assertStringContainsString($expected1, $row['user_permissions']);
 			$this->assertStringContainsString($expected2, $row['user_permissions']);
