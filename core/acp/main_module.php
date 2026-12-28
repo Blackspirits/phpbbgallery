@@ -346,43 +346,15 @@ class main_module
 						GROUP BY album_user_id, album_id';
 					$result = $db->sql_query($sql);
 
-					$number_of_personals = 0;
 					while ($row = $db->sql_fetchrow($result))
 					{
 						$image_user = $phpbb_gallery_user->set_user_id($row['album_user_id'], false);
 						$phpbb_gallery_user->update_data(array(
 							'personal_album_id'		=> $row['album_id'],
 						));
-						$number_of_personals++;
 					}
 					$db->sql_freeresult($result);
-					$phpbb_ext_gallery_config->set('num_pegas', $number_of_personals);
-
-					// Update the config for the statistic on the index
-					$sql_array = array(
-						'SELECT'		=> 'a.album_id, u.user_id, u.username, u.user_colour',
-						'FROM'			=> array($albums_table => 'a'),
-
-						'LEFT_JOIN'		=> array(
-							array(
-								'FROM'		=> array(USERS_TABLE => 'u'),
-								'ON'		=> 'u.user_id = a.album_user_id',
-							),
-						),
-
-						'WHERE'			=> 'a.album_user_id <> ' . (int) \phpbbgallery\core\block::PUBLIC_ALBUM . ' AND a.parent_id = 0',
-						'ORDER_BY'		=> 'a.album_id DESC',
-					);
-					$sql = $db->sql_build_query('SELECT', $sql_array);
-
-					$result = $db->sql_query_limit($sql, 1);
-					$newest_pgallery = $db->sql_fetchrow($result);
-					$db->sql_freeresult($result);
-
-					$phpbb_ext_gallery_config->set('newest_pega_user_id', $newest_pgallery['user_id']);
-					$phpbb_ext_gallery_config->set('newest_pega_username', $newest_pgallery['username']);
-					$phpbb_ext_gallery_config->set('newest_pega_user_colour', $newest_pgallery['user_colour']);
-					$phpbb_ext_gallery_config->set('newest_pega_album_id', $newest_pgallery['album_id']);
+					$phpbb_ext_gallery_core_album->resync_personals();
 
 					trigger_error($this->language->lang('RESYNCED_PERSONALS') . adm_back_link($this->u_action));
 				break;
@@ -393,24 +365,41 @@ class main_module
 						trigger_error($this->language->lang('NO_AUTH_OPERATION') . adm_back_link($this->u_action), E_USER_WARNING);
 					}
 
-					// Hopefully this won't take to long! >> I think we must make it batchwise
-					$sql = 'SELECT image_id, image_filename
-						FROM ' . $images_table . '
-						WHERE filesize_upload = 0';
-					$result = $db->sql_query($sql);
-					while ($row = $db->sql_fetchrow($result))
+					// Older uploads can have the pre-resize size even when it is non-zero.
+					$last_id = 0;
+					$locations = array('filesize_upload' => 'upload', 'filesize_medium' => 'medium', 'filesize_cache' => 'thumbnail');
+					do
 					{
-						$sql_ary = array(
-							'filesize_upload'		=> @filesize($gallery_url->path('upload') . $row['image_filename']),
-							'filesize_medium'		=> @filesize($gallery_url->path('medium') . $row['image_filename']),
-							'filesize_cache'		=> @filesize($gallery_url->path('thumbnail') . $row['image_filename']),
-						);
-						$sql = 'UPDATE ' . $images_table . '
-							SET ' . $db->sql_build_array('UPDATE', $sql_ary) . '
-							WHERE ' . $db->sql_in_set('image_id', $row['image_id']);
-						$db->sql_query($sql);
+						$sql = 'SELECT image_id, image_filename, filesize_upload, filesize_medium, filesize_cache
+							FROM ' . $images_table . '
+							WHERE image_id > ' . (int) $last_id . '
+							ORDER BY image_id ASC';
+						$result = $db->sql_query_limit($sql, 250);
+						$rows = $db->sql_fetchrowset($result);
+						$db->sql_freeresult($result);
+
+						foreach ($rows as $row)
+						{
+							$last_id = (int) $row['image_id'];
+							$changes = array();
+							foreach ($locations as $column => $location)
+							{
+								$bytes = @filesize($gallery_url->path($location) . $row['image_filename']);
+								if ($bytes !== false && $bytes !== (int) $row[$column])
+								{
+									$changes[$column] = $bytes;
+								}
+							}
+							if ($changes)
+							{
+								$sql = 'UPDATE ' . $images_table . '
+									SET ' . $db->sql_build_array('UPDATE', $changes) . '
+									WHERE image_id = ' . $last_id;
+								$db->sql_query($sql);
+							}
+						}
 					}
-					$db->sql_freeresult($result);
+					while (count($rows) === 250);
 
 					redirect($this->u_action);
 				break;

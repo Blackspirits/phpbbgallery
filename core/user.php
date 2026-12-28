@@ -300,7 +300,7 @@ class user
 		$sql = 'UPDATE ' . $this->gallery_users_table . '
 			SET user_images = user_images ' . (($num > 0) ? (' + ' . $num) : (' - ' . abs($num))) . ',
 				user_last_update = ' . time() . '
-			WHERE ' . (($num < 0) ? ' user_images > ' . abs($num) . ' AND ' : '') . '
+			WHERE ' . (($num < 0) ? ' user_images >= ' . abs($num) . ' AND ' : '') . '
 				user_id = ' . $this->user_id;
 		$this->db->sql_query($sql);
 

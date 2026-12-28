@@ -510,6 +510,34 @@ class album
 	}
 
 	/**
+	 * Refresh the gallery index after personal albums are removed or resynchronised.
+	 * Only a member's root album counts as a personal gallery.
+	 */
+	public function resync_personals()
+	{
+		$from = ' FROM ' . $this->albums_table . ' a, ' . USERS_TABLE . ' u
+			WHERE a.album_user_id = u.user_id
+				AND a.album_user_id <> ' . (int) \phpbbgallery\core\block::PUBLIC_ALBUM . '
+				AND a.parent_id = 0';
+
+		$result = $this->db->sql_query('SELECT COUNT(*) AS num_pegas' . $from);
+		$count = (int) $this->db->sql_fetchfield('num_pegas');
+		$this->db->sql_freeresult($result);
+
+		$sql = 'SELECT a.album_id, u.user_id, u.username, u.user_colour' . $from . '
+			ORDER BY a.album_id DESC';
+		$result = $this->db->sql_query_limit($sql, 1);
+		$newest = $this->db->sql_fetchrow($result);
+		$this->db->sql_freeresult($result);
+
+		$this->gallery_config->set('num_pegas', $count);
+		$this->gallery_config->set('newest_pega_user_id', $newest['user_id'] ?? 0);
+		$this->gallery_config->set('newest_pega_username', $newest['username'] ?? '');
+		$this->gallery_config->set('newest_pega_user_colour', $newest['user_colour'] ?? '');
+		$this->gallery_config->set('newest_pega_album_id', $newest['album_id'] ?? 0);
+	}
+
+	/**
 	 * Create array of album IDs that are public
 	 */
 	public function get_public_albums()

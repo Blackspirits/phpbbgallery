@@ -193,9 +193,67 @@ class core_image_test extends core_base
 	}
 
 
-	/**
-	 * TODO: Add tests for delete_images()
-	 **/
+	public function test_deletion_counts_visible_photos_and_comments_per_author_once()
+	{
+		$this->gallery_config->set('num_images', 3);
+		$this->gallery_config->set('num_comments', 9);
+		$this->db->sql_query('UPDATE phpbb_gallery_users SET user_images = 1');
+		$this->db->sql_query('UPDATE phpbb_gallery_images SET image_comments = 3 WHERE image_id = 1');
+		$this->db->sql_query('UPDATE phpbb_gallery_images SET image_comments = 5, image_status = 2 WHERE image_id = 3');
+		$this->db->sql_query('UPDATE phpbb_gallery_images SET image_status = 3 WHERE image_id = 2');
+
+		$this->image->delete_images(array(1, 1, 2, 3), array(), false, true);
+		$this->assertEquals(1, $this->gallery_config->get('num_images'));
+		$this->assertEquals(1, $this->gallery_config->get('num_comments'));
+		$result = $this->db->sql_query('SELECT SUM(user_images) AS credits FROM phpbb_gallery_users');
+		$this->assertEquals(0, $this->db->sql_fetchfield('credits'));
+		$this->db->sql_freeresult($result);
+	}
+
+	public function test_locking_a_visible_photo_does_not_remove_it_from_public_totals()
+	{
+		$this->user->data['user_id'] = 2;
+		$this->gallery_config->set('num_images', 1);
+		$this->gallery_config->set('num_comments', 1);
+		$this->image->lock_images(array(1), 1);
+		$this->image->lock_images(array(1), 1);
+		$this->assertEquals(1, $this->gallery_config->get('num_images'));
+		$this->image->approve_images(array(1), 1);
+		$this->assertEquals(1, $this->gallery_config->get('num_comments'));
+		$this->image->unapprove_images(array(1), 1);
+		$this->image->unapprove_images(array(1), 1);
+		$this->assertEquals(0, $this->gallery_config->get('num_images'));
+		$this->image->lock_images(array(1), 1);
+		$this->assertEquals(1, $this->gallery_config->get('num_images'));
+		$this->assertEquals(1, $this->gallery_config->get('num_comments'));
+	}
+
+	public function test_disapproval_notifies_each_distinct_author_in_an_album()
+	{
+		$this->db->sql_query('UPDATE phpbb_gallery_images SET image_status = 0 WHERE image_album_id = 1');
+		$this->notification_helper->expects($this->once())->method('notify')
+			->with('not_approved', $this->callback(function ($message)
+			{
+				$users = $message['targets'];
+				sort($users);
+				return $users === array(2, 52) && (int) $message['album_id'] === 1;
+			}));
+		$this->image->delete_images(array(1, 2, 3), array(), false, true);
+	}
+
+	public function test_moving_a_contest_photo_clears_its_old_place()
+	{
+		$this->user->data['user_id'] = 2;
+		$this->db->sql_query('UPDATE phpbb_gallery_images SET image_contest = 1, image_contest_rank = 3,
+			image_contest_end = 42 WHERE image_id = 1');
+		$this->image->move_image(array(1), 2, 1);
+		$row = $this->image->get_image_data(1);
+		$this->assertEquals(2, $row['image_album_id']);
+		$this->assertEquals(0, $row['image_contest_rank']);
+		$this->assertEquals(0, $row['image_contest']);
+		$this->assertEquals(0, $row['image_contest_end']);
+	}
+
 	/**
 	 * This is data for test_get_filenames
 	 */

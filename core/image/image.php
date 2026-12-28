@@ -227,9 +227,9 @@ class image
 			{
 
 				$data = array(
-					'targets'	=> array((int) current($target)),
+					'targets'	=> array_values(array_unique(array_map('intval', $target))),
 					'album_id'	=> $album,
-					'last_image'	=> key($target),
+					'last_image'	=> max(array_keys($target)),
 				);
 				$this->notification_helper->notify('not_approved', $data);
 			}
@@ -237,6 +237,7 @@ class image
 		}
 
 		$this->db->sql_freeresult($result);
+		$this->handle_counter($images, false);
 		$resync_contests = array_unique($resync_contests);
 		$resync_album_ids = array_unique($resync_album_ids);
 
@@ -406,37 +407,41 @@ class image
 			return;
 		}
 
+		// Locked photos remain visible. A pending photo first counts on approval or lock.
+		$statuses = $readd ? array(\phpbbgallery\core\block::STATUS_UNAPPROVED) :
+			array(\phpbbgallery\core\block::STATUS_APPROVED, \phpbbgallery\core\block::STATUS_LOCKED);
+		$sql = 'SELECT image_user_id, COUNT(image_id) AS images, SUM(image_comments) AS comments
+			FROM ' . $this->table_images . '
+			WHERE ' . $this->db->sql_in_set('image_status', $statuses) . '
+				AND ' . $this->db->sql_in_set('image_id', (array) $image_id_ary) . '
+			GROUP BY image_user_id';
+		$result = $this->db->sql_query($sql);
+		$counts = $this->db->sql_fetchrowset($result);
+		$this->db->sql_freeresult($result);
+
 		$num_images = $num_comments = 0;
-		$sql = 'SELECT SUM(image_comments) as comments
-			FROM ' . $this->table_images .'
-			WHERE image_status ' . (($readd) ? '=' : '<>') . ' ' . (int) \phpbbgallery\core\block::STATUS_UNAPPROVED . '
-				AND ' . $this->db->sql_in_set('image_id', $image_id_ary) . '
-			GROUP BY image_user_id';
-		$result = $this->db->sql_query($sql);
-		$num_comments = $this->db->sql_fetchfield('comments');
-		$this->db->sql_freeresult($result);
-
-		$sql = 'SELECT COUNT(image_id) images, image_user_id
-			FROM ' . $this->table_images .' 
-			WHERE image_status ' . (($readd) ? '=' : '<>') . ' ' . (int) \phpbbgallery\core\block::STATUS_UNAPPROVED . '
-				AND ' . $this->db->sql_in_set('image_id', $image_id_ary) . '
-			GROUP BY image_user_id';
-		$result = $this->db->sql_query($sql);
-
-		while ($row = $this->db->sql_fetchrow($result))
+		foreach ($counts as $row)
 		{
-			$sql_ary = array(
-				'user_id'				=> (int) $row['image_user_id'],
-				'user_images'			=> (int) $row['images'],
-			);
-			//@todo: phpbb_gallery_hookup::add_image($row['image_user_id'], (($add) ? $row['images'] : 0 - $row['images']));
+			$num_images += (int) $row['images'];
+			$num_comments += (int) $row['comments'];
 
-			$num_images = $num_images + $row['images'];
-
-			$this->gallery_user->set_user_id((int) $row['image_user_id'], false);
-			$this->gallery_user->update_images((($add) ? $row['images'] : 0 - $row['images']));
+			// Keep the shared user service bound to the current session.
+			$member = $this->gallery_user;
+			if (!$member->is_user($row['image_user_id']))
+			{
+				$member = clone $this->gallery_user;
+				$member->set_user_id($row['image_user_id']);
+			}
+			if ($add || $member->entry_exists !== false)
+			{
+				$member->update_images($add ? (int) $row['images'] : -(int) $row['images']);
+			}
 		}
-		$this->db->sql_freeresult($result);
+
+		if (!$num_images)
+		{
+			return;
+		}
 
 		if ($add)
 		{
@@ -546,6 +551,7 @@ class image
 				AND image_album_id = ' . (int) $album_id . '
 				AND ' . $this->db->sql_in_set('image_id', $image_id_ary);
 		$this->db->sql_query($sql);
+		$this->contest->resync_albums(array($album_id));
 	}
 
 	/**
@@ -561,7 +567,7 @@ class image
 			return;
 		}
 
-		self::handle_counter($image_id_ary, false);
+		$this->handle_counter($image_id_ary, false);
 
 		$sql = 'UPDATE ' . $this->table_images .' 
 			SET image_status = ' . (int) \phpbbgallery\core\block::STATUS_UNAPPROVED . '
@@ -569,6 +575,7 @@ class image
 				AND image_album_id = ' . (int) $album_id . '
 				AND ' . $this->db->sql_in_set('image_id', $image_id_ary);
 		$this->db->sql_query($sql);
+		$this->contest->resync_albums(array($album_id));
 
 		$sql = 'SELECT image_id, image_name
 			FROM ' . $this->table_images .' 
@@ -593,7 +600,7 @@ class image
 	public function move_image($image_id_ary, $album_id, $source_album_id)
 	{
 		$image_id_ary = $this->get_image_ids_by_album($image_id_ary, $source_album_id);
-		if (empty($image_id_ary))
+		if (empty($image_id_ary) || (int) $album_id === (int) $source_album_id)
 		{
 			return;
 		}
@@ -602,14 +609,15 @@ class image
 
 		// Store images to cache (so we can log them)
 		$image_cache = $this->gallery_cache->get_images($image_id_ary);
-		//TO DO - Contests
 		$sql = 'UPDATE ' . $this->table_images . '
-			SET image_album_id = ' . (int) $album_id . '
+			SET image_album_id = ' . (int) $album_id . ',
+				image_contest = 0, image_contest_rank = 0, image_contest_end = 0
 			WHERE image_album_id = ' . (int) $source_album_id . '
 				AND ' . $this->db->sql_in_set('image_id', $image_id_ary);
 		$this->db->sql_query($sql);
 
 		$this->gallery_report->move_images($image_id_ary, $album_id);
+		$this->contest->resync_albums(array($source_album_id, $album_id));
 
 		foreach ($image_id_ary as $image)
 		{
@@ -632,7 +640,7 @@ class image
 			return;
 		}
 
-		self::handle_counter($image_id_ary, false);
+		$this->handle_counter($image_id_ary, true, true);
 
 		$sql = 'UPDATE ' . $this->table_images . ' 
 			SET image_status = ' . (int) \phpbbgallery\core\block::STATUS_LOCKED . '
@@ -640,6 +648,7 @@ class image
 				AND image_album_id = ' . (int) $album_id . '
 				AND ' . $this->db->sql_in_set('image_id', $image_id_ary);
 		$this->db->sql_query($sql);
+		$this->contest->resync_albums(array($album_id));
 
 		$sql = 'SELECT image_id, image_name
 			FROM ' . $this->table_images . ' 
