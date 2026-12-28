@@ -6,29 +6,25 @@ import subprocess
 import sys
 import time
 
-HEAD = '984139dfb25e821918475307cc91f7ff06a310a5'
-GROUPS = {
-    'funcionais': [],
-    'importacao': ['test_import_recovery'],
-    'testes-importacao': ['test_import', 'test_import_recovery'],
-    'limpeza': ['test_cleanup'],
-    'testes-limpeza': [
-        'test_cleanup',
-        'test_gallery.GalleryTests.test_failed_write_preserves_the_original_and_title',
-    ],
-    'albuns': ['test_album_transaction', 'test_albums'],
-    'concursos': ['test_albums'],
-    'envio': ['test_gallery'],
-    'rotacao': ['test_gallery'],
-    'integracao': ['test_gallery'],
-    'imagens-gestao': ['test_albums'],
-    'exif': [
-        'test_exif',
-        'test_gallery.GalleryTests.test_exif_visibility_and_jpeg_extension',
-        'test_gallery.GalleryTests.test_exif_cache_survives_resize_and_reads_legacy_metadata',
-    ],
-    'ci': [], 'phpunit': [],
-}
+HEAD = 'a5cabdfb13acec44852c941ef35d2a1b9432b7ff'
+GROUPS = {'funcionais': [],
+ 'importacao': ['test_import_recovery', 'test_import'],
+ 'testes-importacao': ['test_import', 'test_import_recovery'],
+ 'limpeza': ['test_cleanup'],
+ 'testes-limpeza': ['test_cleanup', 'test_gallery.GalleryTests.test_failed_write_preserves_the_original_and_title'],
+ 'albuns': ['test_album_transaction', 'test_album_operations', 'test_albums'],
+ 'concursos': ['test_albums', 'test_album_operations'],
+ 'envio': ['test_gallery', 'test_publication'],
+ 'rotacao': ['test_gallery', 'test_album_operations', 'test_publication'],
+ 'integracao': ['test_gallery', 'test_review_followup', 'test_publication'],
+ 'imagens-gestao': ['test_albums', 'test_review_followup'],
+ 'exif': ['test_exif',
+          'test_gallery.GalleryTests.test_exif_visibility_and_jpeg_extension',
+          'test_gallery.GalleryTests.test_exif_cache_survives_resize_and_reads_legacy_metadata'],
+ 'ci': [],
+ 'phpunit': [],
+ 'publicacao': ['test_publication', 'test_review_followup'],
+ 'idiomas': ['test_album_operations']}
 
 
 def measure(part):
@@ -55,6 +51,19 @@ def measure(part):
             for case, _ in cases:
                 tests[case.id()] = status
         data['executed'] = result.testsRun
+    if part == 'imagens-gestao':
+        from run import install, service_checks
+        with tempfile.TemporaryDirectory() as work:
+            observed = service_checks(install(Path(work)))
+        checks = {
+            'moderate': 'Linhas 0, contador global 1 → 0.',
+            'lock': 'Estado final 1, contador 1 → 1 → 1.',
+            'grouped': 'fotos/comentários de 2/8 para 0/0.',
+            'recipients': 'no mesmo álbum [[2,3]], em dois [[2],[3]].',
+        }
+        for key, suffix in checks.items():
+            tests['services.php::' + key] = 'pass' if observed[key].endswith(suffix) else 'fail'
+        data['executed'] += len(checks)
     if part in ('testes-importacao', 'ci'):
         fixture = '.github/claude-audit/import_checkpoint.php'
         result = php(SOURCE, fixture, check=False)
