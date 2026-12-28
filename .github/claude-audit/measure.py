@@ -6,7 +6,7 @@ import subprocess
 import sys
 import time
 
-HEAD = '194a0b617acf112b38c6dff6907404eb146330c9'
+HEAD = 'ebb33d5850d71fa7d5e9827bc1fa9d589897c325'
 GROUPS = {'funcionais': [],
  'importacao': ['test_import_recovery', 'test_import'],
  'testes-importacao': ['test_import', 'test_import_recovery'],
@@ -54,6 +54,32 @@ def measure(part):
             for case, _ in cases:
                 tests[case.id()] = status
         data['executed'] = result.testsRun
+    if part in ('ci', 'exif'):
+        # Both archives were created or downloaded before the review credential
+        # was prepared. Inspect them without extracting or running any content.
+        from zipfile import ZipFile
+        def file_map(filename, prefix):
+            with ZipFile(SOURCE / filename) as z:
+                if z.comment.decode('ascii') != HEAD or z.testzip() is not None:
+                    raise ValueError('Wrong revision or damaged ZIP')
+                entries = [f for f in z.infolist() if not f.is_dir()]
+                if not all(f.filename.startswith(prefix) for f in entries):
+                    raise ValueError('Unexpected archive root')
+                files = {f.filename[len(prefix):]: z.read(f) for f in entries}
+                if len(files) != len(entries):
+                    raise ValueError('Duplicate ZIP entry')
+                return files
+        local = file_map('git-archive.zip', '')
+        github = file_map('github.zip', 'phpbbgallery-' + HEAD + '/')
+        path = 'exif/styles/prosilver/template/event/gallery_viewimage_details.html'
+        comparisons = {
+            'GitHub_ZIP_matches_git_archive': local == github and len(local) == 324,
+            'GitHub_ZIP_EXIF_template': github.get(path) == (SOURCE / path).read_bytes() != b'',
+            'GitHub_ZIP_no_backups': not any(p.lower().endswith('.bkp') for p in github),
+        }
+        for key, passed in comparisons.items():
+            tests[key] = 'pass' if passed else 'fail'
+        data['executed'] += len(comparisons)
     if part == 'imagens-gestao':
         from run import install, service_checks
         with tempfile.TemporaryDirectory() as work:

@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 BASE = 'd123ada0d5895763506c8fd102e8d5d9d192234c'
-HEAD = '194a0b617acf112b38c6dff6907404eb146330c9'
+HEAD = 'ebb33d5850d71fa7d5e9827bc1fa9d589897c325'
 REPO = 'Blackspirits/phpbbgallery'
 GROUPS = {'funcionais': [115, 116, 117],
  'importacao': [37, 38, 39, 40, 41, 42, 43, 44, 45, 46],
@@ -428,8 +428,8 @@ EXPECTED = {'funcionais': 162,
  'rotacao': 39,
  'integracao': 37,
  'imagens-gestao': 35,
- 'exif': 6,
- 'ci': 1,
+ 'exif': 9,
+ 'ci': 4,
  'phpunit': 256,
  'publicacao': 18,
  'idiomas': 7}
@@ -442,7 +442,7 @@ def guard():
     data = json.loads(subprocess.check_output(['gh','api',f'repos/{REPO}/pulls/3']))
     check(data['head']['repo']['full_name']==REPO and data['user']['login']=='Blackspirits' and
           data['state']=='open' and not data['merged'] and not data.get('auto_merge') and data['base']['sha']==BASE and
-          data['head']['sha']==HEAD and (data['changed_files'],data['additions'],data['deletions'])==(117,8073,2175),
+          data['head']['sha']==HEAD and (data['changed_files'],data['additions'],data['deletions'])==(117,8134,2202),
           'The review target changed')
 
 def git(*args):
@@ -496,13 +496,13 @@ def manifest():
                 blocks.append((group,path,ranges,lines))
             elif lines:
                 blocks[-1][3].extend(lines)
-    check(counts==expected and len(counts)==117 and len(changes)==10248 and hunks==366,'Incomplete diff')
+    check(counts==expected and len(counts)==117 and len(changes)==10336 and hunks==376,'Incomplete diff')
     result=[]
     for j,(group,path,(minus,plus),lines) in enumerate(blocks,1):
         span=lambda nums: '-' if not nums else str(nums[0]) if len(nums)==1 else str(nums[0])+'–'+str(nums[-1])
         result.append(dict(id=f'B{j:03}',group=group,path=path,removed=len(minus),added=len(plus),
                            old=span(minus),new=span(plus),diff='\n'.join(lines)))
-    check(sum(b['removed'] for b in result)==2175 and sum(b['added'] for b in result)==8073,'Invalid totals')
+    check(sum(b['removed'] for b in result)==2202 and sum(b['added'] for b in result)==8134,'Invalid totals')
     return result
 
 def clean(t):
@@ -615,13 +615,13 @@ def publish(folder,blocks):
     pr=f'https://github.com/{REPO}/pull/'
     check(len(fixes)==94 and set(fixes)=={k for v in FIXES.values() for k in v},'Incomplete set of verdicts')
     lines=[f'### [Claude Code · revisão e testes]({run}) · PR #3 · \x60{HEAD[:7]}\x60',
-           f'**117 ficheiros, 8 073 linhas adicionadas e 2 175 removidas**. Os 366 trechos entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Cada grupo declarou ter avaliado todas as linhas e deu uma conclusão por bloco. Esta verificação de cobertura não garante ausência de falhas.',
+           f'**117 ficheiros, 8 134 linhas adicionadas e 2 202 removidas**. Os 376 trechos entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Cada grupo declarou ter avaliado todas as linhas e deu uma conclusão por bloco. Esta verificação de cobertura não garante ausência de falhas.',
            '### Possíveis regressões e outros pontos a confirmar']
     lines.extend(['- '+s for s in issues] or ['Sem problema adicional assinalado pelos revisores.'])
-    for prefix,title,link in [('F','44 pontos originais','2#issuecomment-8093050260'),('O','18 observações anteriores','3#issuecomment-8146133027'),('R','Riscos anteriores e cenários adicionais','3#issuecomment-8147582819'),('A','Outros pontos de 984139d','3#issuecomment-8148833412'),('T','Verificações adicionais, cliente ZIP e alterações mais recentes','3#issuecomment-8151265603')]:
+    for prefix,title,link in [('F','44 pontos originais','2#issuecomment-8093050260'),('O','18 observações anteriores','3#issuecomment-8146133027'),('R','Riscos anteriores e cenários adicionais','3#issuecomment-8147582819'),('A','Outros pontos de 984139d','3#issuecomment-8148833412'),('T','Verificações adicionais e alterações mais recentes','3#issuecomment-8151984652')]:
         lines.extend(['### ['+title+']('+pr+link+')','\n'.join(fixes[k] for k in sorted(fixes) if k.startswith(prefix))])
     lines.extend(['### Ensaios iniciados por Claude Code',
-           'Os conjuntos de testes em Linux podem sobrepor-se. A lista com os resultados está nos [resumos da revisão]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52302940174).',
+           'Os conjuntos de testes em Linux podem sobrepor-se. A lista com os resultados está nos [resumos da revisão]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52306584056).',
            '| Grupo | Passaram | Falharam ou deram erro | Ignorados |\n|---|---:|---:|---:|\n'+'\n'.join(proof),
            '### Âmbito e limites','\n'.join(limits)])
     intro='\n\n'.join(lines)
