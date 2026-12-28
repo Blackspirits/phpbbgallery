@@ -494,6 +494,10 @@ class upload
 			$vars = array('additional_sql_data');
 			extract($this->phpbb_dispatcher->trigger_event('phpbbgallery.core.upload.update_image_nofilechange', compact($vars)));
 		}
+		else
+		{
+			$sql_ary['filesize_upload'] = $this->image_data[$image_id]['filesize_upload'];
+		}
 
 		$sql_ary = array_merge($sql_ary, $additional_sql_data);
 
@@ -567,10 +571,11 @@ class upload
 			if ($this->gallery_config->get('allow_resize'))
 			{
 				$this->tools->resize_image($this->gallery_config->get('max_width'), $this->gallery_config->get('max_height'));
-				if ($this->tools->resized)
+				if (!$this->tools->resized)
 				{
-					//$this->file->height = $this->tools->image_size['height'];
-					//$this->file->width = $this->tools->image_size['width'];
+					$this->file->remove();
+					$this->new_error($this->language->lang('INVALID_IMAGE'));
+					return false;
 				}
 			}
 			else
@@ -592,10 +597,7 @@ class upload
 
 		if ($rewritten)
 		{
-			$this->tools->write_image($this->file->get('destination_file'), $this->gallery_config->get('jpg_quality'), true);
-
-			clearstatcache(true, $this->file->get('destination_file'));
-			if (@filesize($this->file->get('destination_file')) > $this->gallery_config->get('max_filesize'))
+			if ($this->tools->replace_image($this->gallery_config->get('jpg_quality'), $this->gallery_config->get('max_filesize')) === false)
 			{
 				$this->file->remove();
 				$this->new_error($this->language->lang('UPLOAD_ERROR', $this->file->get('uploadname'), $this->language->lang('BAD_UPLOAD_FILE_SIZE')));
@@ -623,13 +625,20 @@ class upload
 		// Rotate the image
 		if ($this->gallery_config->get('allow_rotate') && $this->get_rotating())
 		{
-			$this->tools->rotate_image($this->get_rotating(),$this->gallery_config->get('allow_resize'));
-			if ($this->tools->rotated)
+			$this->tools->rotate_image($this->get_rotating(), false);
+			if (!$this->tools->rotated)
 			{
-				$this->tools->write_image($this->tools->image_source, $this->gallery_config->get('jpg_quality'), true);
-				@unlink($this->gallery_url->path('thumbnail') . $this->image_data[$image_id]['image_filename']);
-				@unlink($this->gallery_url->path('medium') . $this->image_data[$image_id]['image_filename']);
+				$this->new_error($this->language->lang($this->tools->image ? 'UPLOAD_IMAGE_SIZE_TOO_BIG' : 'INVALID_IMAGE'));
+				return false;
 			}
+			$size = $this->tools->replace_image($this->gallery_config->get('jpg_quality'), $this->gallery_config->get('max_filesize'));
+			if ($size === false)
+			{
+				$this->new_error($this->language->lang('BAD_UPLOAD_FILE_SIZE'));
+				return false;
+			}
+			$this->image_data[$image_id]['filesize_upload'] = $size;
+			$this->tools->delete_cache($this->image_data[$image_id]['image_filename']);
 		}
 		return $this->tools->rotated;
 	}
@@ -649,7 +658,7 @@ class upload
 			'image_name'			=> $image_name,
 			'image_name_clean'		=> utf8_clean_string($image_name),
 			'image_filename' 		=> $this->file->get('realname'),
-			'filesize_upload'		=> $this->file->get('filesize'),
+			'filesize_upload'		=> filesize($this->file->get('destination_file')),
 			'image_time'			=> time() + $this->file_count,
 
 			'image_user_id'			=> $this->user->data['user_id'],
@@ -829,6 +838,10 @@ class upload
 
 	public function get_images($uploaded_ids)
 	{
+		// AJAX uploads can reload the same photos in a single request.
+		$this->images = $this->image_data = $this->array_id2row = array();
+		$this->loaded_files = 0;
+
 		$image_ids = $filenames = array();
 		foreach ($uploaded_ids as $row => $check)
 		{

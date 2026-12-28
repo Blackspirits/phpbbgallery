@@ -976,14 +976,42 @@ class image
 				}
 			}
 
+			$rotate = $this->request->variable('rotate', array(0));
+			$rotate = (isset($rotate[0])) ? $rotate[0] : 0;
+			if (!$errors && $this->gallery_config->get('allow_rotate') && in_array($rotate, array(90, 180, 270), true))
+			{
+				$image_tools = new \phpbbgallery\core\file\file($this->request, $this->url, $this->gallery_config, 2);
+				$image_tools->set_image_options($this->gallery_config->get('max_filesize'), $this->gallery_config->get('max_height'), $this->gallery_config->get('max_width'));
+				$image_tools->set_image_data($this->url->path('upload') . $image_data['image_filename']);
+
+				$image_tools->rotate_image($rotate, false);
+				if (!$image_tools->rotated)
+				{
+					$errors[] = $this->language->lang($image_tools->image ? 'UPLOAD_IMAGE_SIZE_TOO_BIG' : 'INVALID_IMAGE');
+				}
+				else
+				{
+					$size = $image_tools->replace_image($this->gallery_config->get('jpg_quality'), $this->gallery_config->get('max_filesize'));
+					if ($size === false)
+					{
+						$errors[] = $this->language->lang('BAD_UPLOAD_FILE_SIZE');
+					}
+					else
+					{
+						$sql_ary['filesize_upload'] = $size;
+						$image_tools->delete_cache($image_data['image_filename']);
+					}
+				}
+			}
+
 			$move_to_personal = $this->request->variable('move_to_personal', 0);
 			$personal_album_id = 0;
 			// The form no longer offers this, so only a moderator who may move images can use it.
-			if ($move_to_personal && $this->gallery_auth->acl_check('m_move', $album_id, $album_data['album_user_id']))
+			if (!$errors && $move_to_personal && $this->gallery_auth->acl_check('m_move', $album_id, $album_data['album_user_id']))
 			{
 				if ($this->user->data['user_id'] != $image_data['image_user_id'])
 				{
-					$image_user = $this->gallery_user;
+					$image_user = clone $this->gallery_user;
 					$image_user->set_user_id($image_data['image_user_id']);
 					$personal_album_id = $image_user->get_data('personal_album_id');
 
@@ -1001,29 +1029,6 @@ class image
 						$personal_album_id = $this->album->generate_personal_album($image_data['image_username'], $image_data['image_user_id'], $image_data['image_user_colour'], $this->gallery_user);
 					}
 				}
-
-				if ($personal_album_id)
-				{
-					$sql_ary['image_album_id'] = $personal_album_id;
-				}
-			}
-
-			$rotate = $this->request->variable('rotate', array(0));
-			$rotate = (isset($rotate[0])) ? $rotate[0] : 0;
-			if ($this->gallery_config->get('allow_rotate') && ($rotate > 0) && (($rotate % 90) == 0))
-			{
-				$image_tools = new \phpbbgallery\core\file\file($this->request, $this->url, $this->gallery_config, 2);
-				$image_tools->set_image_options($this->gallery_config->get('max_filesize'), $this->gallery_config->get('max_height'), $this->gallery_config->get('max_width'));
-				$image_tools->set_image_data($this->url->path('upload') . $image_data['image_filename']);
-
-				// Rotate the image
-				$image_tools->rotate_image($rotate, $this->gallery_config->get('allow_rotate'));
-				if ($image_tools->rotated)
-				{
-					$image_tools->write_image($image_tools->image_source, $this->gallery_config->get('jpg_quality'), true);
-				}
-				@unlink($this->url->path('thumbnail') . $image_data['image_filename']);
-				@unlink($this->url->path('medium') . $image_data['image_filename']);
 			}
 
 			$error = implode('<br />', $errors);
@@ -1035,11 +1040,12 @@ class image
 					WHERE image_id = ' . (int) $image_id;
 				$this->db->sql_query($sql);
 
-				$this->album->update_info($album_data['album_id']);
-				if ($move_to_personal && $personal_album_id)
+				if ($personal_album_id && $personal_album_id != $album_id)
 				{
+					$this->image->move_image(array($image_id), $personal_album_id, $album_id);
 					$this->album->update_info($personal_album_id);
 				}
+				$this->album->update_info($album_id);
 
 				if ($change_image_count)
 				{
@@ -1151,7 +1157,6 @@ class image
 
 		if (confirm_box(true))
 		{
-			$this->image->handle_counter($image_id, false);
 			$this->moderate->delete_images(array($image_id), array($image_id => $image_data['image_filename']), $album_id);
 			$this->album->update_info($album_id);
 

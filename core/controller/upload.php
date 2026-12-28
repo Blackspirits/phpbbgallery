@@ -163,9 +163,8 @@ class upload
 		}
 		if ($album_data['album_type'] == (int) \phpbbgallery\core\block::TYPE_CONTEST)
 		{
-			$contest = array();
 			$contest = $this->contest->get_contest($album_id, 'album');
-			if ($contest['contest_start'] + $contest['contest_rating'] <= time())
+			if (!$this->contest->is_step('upload', $contest))
 			{
 				$this->misc->not_authorised($album_backlink, $album_loginlink, 'LOGIN_EXPLAIN_UPLOAD');
 			}
@@ -184,6 +183,11 @@ class upload
 		{
 			$mode = 'upload';
 		}
+
+		$comments_enabled = (bool) $this->gallery_config->get('allow_comments');
+		$can_choose_comments = $comments_enabled && $this->gallery_config->get('comment_user_control');
+		$default_comments = $can_choose_comments ? (bool) $this->gallery_user->get_data('user_allow_comments') : $comments_enabled;
+
 		// So let's see if we have AJAX and use jQuery shit.
 		// We are going to use ajax upload only for registered users.
 		// Anons should suffer.
@@ -224,7 +228,7 @@ class upload
 			$process = $this->gallery_upload;
 			$process->set_up($album_id, $upload_files_limit);
 			$process->set_username($this->user->data['username']);
-			$process->set_allow_comments(1);
+			$process->set_allow_comments($default_comments);
 			$process->upload_file(1);
 			if (!empty($process->errors))
 			{
@@ -348,7 +352,7 @@ class upload
 					trigger_error('FORM_INVALID');
 				}
 				//$process->set_rotating($this->request->variable('rotate', array(0)));
-				$process->set_allow_comments($this->request->variable('allow_comments', false));
+				$process->set_allow_comments($can_choose_comments ? $this->request->variable('allow_comments', false) : $comments_enabled);
 
 				if ($this->misc->display_captcha('upload'))
 				{
@@ -426,8 +430,8 @@ class upload
 					'S_UPLOAD'				=> true,
 					'S_ALLOW_ROTATE'		=> ($this->gallery_config->get('allow_rotate') && function_exists('imagerotate')),
 					'S_UPLOAD_LIMIT'		=> $upload_files_limit,
-					'S_COMMENTS_ENABLED'	=> $this->gallery_config->get('allow_comments') && $this->gallery_config->get('comment_user_control'),
-					'S_ALLOW_COMMENTS'		=> true,
+					'S_COMMENTS_ENABLED'	=> $can_choose_comments,
+					'S_ALLOW_COMMENTS'		=> $default_comments,
 					'L_ALLOW_COMMENTS'		=> $this->language->lang('ALLOW_COMMENTS_ARY', $upload_files_limit),
 				));
 
