@@ -30,9 +30,11 @@ $lang = array_merge($lang, [
 	'ACP_GALLERY_CLEANUP_EXPLAIN'	=> 'Ici vous pouvez nettoyer la Galerie.',
 
 	'CLEAN_AUTHORS_DONE'			=> 'Images sans auteur valide effacées.',
-	'CLEAN_CHANGED'					=> 'Auteur changé en “Invité“.',
+	'CLEAN_CHANGED'					=> 'Auteur changé en « %s ».',
 	'CLEAN_COMMENTS_DONE'			=> 'Commentaires sans auteur valide effacés.',
 	'CLEAN_ENTRIES_DONE'			=> 'Fichiers sans entrées de la base de données effacés.',
+	'CLEAN_ENTRIES_MOVED'			=> 'Fichiers déplacés dans le dossier d’importation.',
+	'CLEAN_ENTRIES_FAILED'			=> 'Certains fichiers n’ont pas pu être traités. Leurs originaux ont été conservés. Vérifiez les dossiers source et d’importation avant de réessayer.',
 	'CLEAN_GALLERY'					=> 'Nettoyer la Galerie',
 	'CLEAN_GALLERY_ABORT'			=> 'Nettoyage interrompu!',
 	'CLEAN_NO_ACTION'				=> 'Aucune action terminée. Quelque chose a échoué!',
@@ -40,12 +42,14 @@ $lang = array_merge($lang, [
 	'CLEAN_PERSONALS_BAD_DONE'		=> 'Albums personnels des utilisateurs sélectionnés effacés.',
 	'CLEAN_PRUNE_DONE'				=> 'Images délestées avec succès.',
 	'CLEAN_PRUNE_NO_PATTERN'		=> 'Aucun critère de recherche.',
+	'CLEAN_SOURCE_UNAVAILABLE'		=> 'Le dossier source de la galerie est indisponible. Vérifiez qu’il existe et qu’il est accessible en lecture avant de réessayer.',
 	'CLEAN_SOURCES_DONE'			=> 'Images sans fichier supprimées.',
 
 	'CONFIRM_CLEAN'					=> 'Cette étape ne peut être annulée!',
 	'CONFIRM_CLEAN_AUTHORS'			=> 'Supprimer les images sans auteur valide?',
 	'CONFIRM_CLEAN_COMMENTS'		=> 'Supprimer les commentaires sans auteur valide?',
 	'CONFIRM_CLEAN_ENTRIES'			=> 'Supprimer les fichiers sans entrées de la base de données?',
+	'CONFIRM_MOVE_ENTRIES'			=> 'Déplacer les fichiers sélectionnés dans le dossier d’importation ? Les fichiers existants seront conservés.',
 	'CONFIRM_CLEAN_PERSONALS'		=> 'Supprimer les albums personnels sans propriétaire valide?<br /><strong>» %s</strong>',
 	'CONFIRM_CLEAN_PERSONALS_BAD'	=> 'Supprimer les albums personnels des utilisateurs sélectionnés?<br /><strong>» %s</strong>',
 	'CONFIRM_CLEAN_SOURCES'			=> 'Supprimer les images sans fichier ?',
@@ -81,5 +85,4 @@ $lang = array_merge($lang, [
 	'CLEAN_USER_NOT_FOUND'	=> 'L’utilisateur sélectionné n’existe pas!',
 
 	'GALLERY_CORE_NOT_FOUND'		=> 'L’extension phpBB Gallery Core doit d’abord être installée et activée.',
-	'EXTENSION_ENABLE_SUCCESS'		=> 'L’extension a été activée avec succès.',
 ]);

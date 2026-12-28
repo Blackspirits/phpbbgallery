@@ -1,0 +1,189 @@
+"""Regression checks for the Cleanup ACP on an isolated phpBB board."""
+from pathlib import Path
+import tempfile
+import unittest
+
+from lab import fresh, image, install
+from web import choices, confirm
+
+
+class CleanupTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.template = install(Path(directory.name))
+
+    def setUp(self):
+        self.f = self.enterContext(fresh(self.template, debug=True))
+        self.album = self.f.album()
+        self.f.role(self.album)
+        self.f.login(acp=True)
+
+    def form(self, scan=''):
+        doc = self.f.acp('acpcleanup', 'cleanup', '&check_mode=' + scan)
+        return doc.get_element_by_id('acp_gallery')
+
+    def request_delete(self, form, **fields):
+        doc = self.f.submit(form, delete='Delete', **fields)
+        self.assertEqual(self.f.status, 200)
+        self.assertTrue(doc.xpath('//input[@name="confirm"]'))
+        return doc
+
+    def test_move_rechecks_files_and_never_replaces_destination(self):
+        f = self.f
+        names = ['férias & sol.jpg', 'taken.jpg', 'directory.jpg', 'registered.jpg', 'unreadable.jpg']
+        for name in names:
+            image(f.source / name)
+        form = self.form('entry')
+        self.assertEqual(set(choices(form, 'entry')), set(names))
+        doc = self.request_delete(form, **{'entry[]': names, 'move_to_import': 1})
+        original = (f.source / names[0]).read_bytes()
+        image(f.inbox / 'taken.jpg', 'blue')
+        existing = (f.inbox / 'taken.jpg').read_bytes()
+        (f.inbox / 'directory.jpg').mkdir()
+        f.photo(self.album, 'registered')
+        (f.source / 'unreadable.jpg').chmod(0)
+        result = confirm(f, doc)
+        self.assertEqual(f.status, 200)
+        self.assertTrue(result.xpath('//*[contains(@class,"errorbox")]'))
+        self.assertEqual((f.inbox / names[0]).read_bytes(), original)
+        self.assertFalse((f.source / names[0]).exists())
+        self.assertEqual((f.inbox / 'taken.jpg').read_bytes(), existing)
+        self.assertFalse((f.inbox / 'unreadable.jpg').exists())
+        for name in names[1:]:
+            self.assertTrue((f.source / name).is_file())
+
+    def test_unavailable_import_does_not_turn_move_into_delete(self):
+        f = self.f
+        path = f.source / 'recover.jpg'
+        image(path)
+        doc = self.request_delete(self.form('entry'), **{'entry[]': [path.name], 'move_to_import': 1})
+        f.inbox.rename(f.inbox.with_name('offline'))
+        confirm(f, doc)
+        self.assertEqual(f.status, 200)
+        self.assertTrue(path.is_file())
+
+    def test_missing_source_scan_and_delete_use_current_disk_state(self):
+        f = self.f
+        lost, path = f.photo(self.album, 'Lost')
+        restored, back = f.photo(self.album, 'Restored')
+        path.unlink()
+        back.unlink()
+        form = self.form('source')
+        self.assertEqual(set(choices(form, 'source')), {str(lost), str(restored)})
+        doc = self.request_delete(form, **{'source[]': [lost, restored]})
+        image(back)
+        confirm(f, doc)
+        self.assertEqual(f.status, 200)
+        self.assertTrue(back.exists())
+        self.assertEqual(choices(self.form('source'), 'source'), [])
+        self.assertEqual(f.sql('SELECT image_id,image_filemissing FROM g_gallery_images').fetchall(),
+                         [(restored, 0)])
+
+    def test_offline_source_does_not_remove_records_or_mark_all_photos_missing(self):
+        f = self.f
+        key, path = f.photo(self.album, 'Restored')
+        other, _ = f.photo(self.album, 'Other')
+        path.unlink()
+        doc = self.request_delete(self.form('source'), **{'source[]': [key]})
+        image(path)
+        f.source.rename(f.source.with_name('offline'))
+        confirm(f, doc)
+        self.assertEqual(f.status, 200)
+        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images WHERE image_id=?', key), 1)
+        f.acp('acpcleanup', 'cleanup', '&check_mode=source')
+        self.assertEqual(f.status, 200)
+        self.assertEqual(f.value('SELECT image_filemissing FROM g_gallery_images WHERE image_id=?', other), 0)
+
+    def test_author_deletion_requires_confirmation_and_preserves_unselected_images(self):
+        f = self.f
+        first, one = f.photo(self.album, 'One', 999, 'Former')
+        second, two = f.photo(f.album('Other', left=3, right=4), 'Two', 999, 'Former')
+        keep, three = f.photo(self.album, 'Three', 999, 'Former')
+        for accept in (False, True):
+            doc = self.request_delete(self.form(), **{'author[]': [first, second]})
+            self.assertTrue(one.exists() and two.exists())
+            confirm(f, doc, accept)
+            self.assertEqual(f.status, 200)
+            self.assertEqual((one.exists(), two.exists()), (not accept, not accept))
+        self.assertTrue(three.exists())
+        self.assertEqual(f.sql('SELECT image_id FROM g_gallery_images').fetchall(), [(keep,)])
+
+    def test_reassignment_updates_image_comment_and_album(self):
+        f = self.f
+        key, _ = f.photo(self.album, 'Previous', 999, 'Former')
+        comment = f.sql("""INSERT INTO g_gallery_comments
+            (comment_image_id,comment_user_id,comment_username,comment)
+            VALUES(?,999,'Former','Hello')""", key).lastrowid
+        doc = f.submit(self.form(), **{'author[]': [key], 'comment[]': [comment],
+                                      'new_author': 'ADMIN', 'submit': 'Submit'})
+        self.assertEqual(f.status, 200)
+        self.assertNotIn('Guest', doc.text_content())
+        author = f.sql('SELECT user_id,username,user_colour FROM g_users WHERE user_id=2').fetchone()
+        self.assertEqual(f.sql('''SELECT image_user_id,image_username,image_user_colour,
+                               image_username_clean FROM g_gallery_images''').fetchone(), author + ('admin',))
+        self.assertEqual(f.sql('''SELECT comment_user_id,comment_username,comment_user_colour
+                               FROM g_gallery_comments''').fetchone(), author)
+        self.assertEqual(f.sql('''SELECT album_last_user_id,album_last_username,album_last_user_colour
+                               FROM g_gallery_albums''').fetchone(), author)
+        self.assertEqual(f.value('SELECT user_images FROM g_gallery_users WHERE user_id=2'), 1)
+
+    def test_only_a_blank_author_defaults_to_guest(self):
+        f = self.f
+        key, _ = f.photo(self.album, 'Previous', 999, 'Former')
+        for username, expected in [('unknown-gallery-member', (999, 'Former')), ('', (1, 'Guest'))]:
+            doc = f.submit(self.form(), **{'author[]': [key], 'new_author': username, 'submit': 'Submit'})
+            self.assertEqual(f.status, 200)
+            self.assertEqual(f.sql('SELECT image_user_id,image_username FROM g_gallery_images').fetchone(), expected)
+            self.assertEqual('Guest' in doc.text_content(), not username)
+
+    def test_prune_scopes_multiple_albums_and_keeps_other_photos(self):
+        f = self.f
+        second = f.album('Second', left=3, right=4)
+        _, one = f.photo(self.album, 'First')
+        _, two = f.photo(second, 'Second')
+        keep, path = f.photo(f.album('Third', left=5, right=6), 'Third')
+        doc = f.submit(self.form(), **{'prune_album_ids[]': [self.album, second], 'prune': 'Prune'})
+        self.assertTrue(one.exists() and two.exists())
+        confirm(f, doc)
+        self.assertEqual(f.status, 200)
+        self.assertFalse(one.exists() or two.exists())
+        self.assertTrue(path.exists())
+        self.assertEqual(f.sql('SELECT image_id FROM g_gallery_images').fetchall(), [(keep,)])
+
+    def test_personal_deletion_clears_profile_and_uses_previous_owner(self):
+        f = self.f
+        previous = f.album('Previous')
+        current = f.album('Current')
+        f.sql('UPDATE g_gallery_albums SET album_user_id=3 WHERE album_id=?', previous)
+        f.sql('UPDATE g_gallery_albums SET album_user_id=2 WHERE album_id=?', current)
+        f.sql("INSERT OR REPLACE INTO g_profile_fields_data (user_id,pf_gallery_palbum) VALUES(2,?)", current)
+        f.sql("""INSERT OR REPLACE INTO g_gallery_users (user_id,user_permissions,personal_album_id)
+              VALUES(2,'',?)""", current)
+        f.config('num_pegas', 2)
+        f.config('newest_pega_album_id', current)
+        _, path = f.photo(current, 'Published')
+        _, unfinished = f.photo(current, 'Unfinished', status=3)
+        f.purge()
+        doc = self.request_delete(self.form(), **{'personal_bad[]': [2]})
+        confirm(f, doc)
+        self.assertEqual(f.status, 200)
+        self.assertFalse(path.exists() or unfinished.exists())
+        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 0)
+        self.assertEqual(f.value('SELECT personal_album_id FROM g_gallery_users WHERE user_id=2'), 0)
+        self.assertEqual(f.value('SELECT pf_gallery_palbum FROM g_profile_fields_data WHERE user_id=2'), '')
+        self.assertEqual(f.value("SELECT config_value FROM g_config WHERE config_name='phpbb_gallery_newest_pega_album_id'"),
+                         str(previous))
+
+    def test_restored_owner_keeps_their_personal_photos(self):
+        f = self.f
+        album = f.album('Former')
+        f.sql('UPDATE g_gallery_albums SET album_user_id=999 WHERE album_id=?', album)
+        key, path = f.photo(album, 'Previous', 999, 'Former')
+        doc = self.request_delete(self.form(), **{'personal[]': [999]})
+        f.sql('UPDATE g_users SET user_id=999 WHERE user_id=3')
+        confirm(f, doc)
+        self.assertEqual(f.status, 200)
+        self.assertTrue(path.is_file())
+        self.assertEqual(f.value('SELECT image_album_id FROM g_gallery_images WHERE image_id=?', key), album)

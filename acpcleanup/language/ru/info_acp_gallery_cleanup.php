@@ -30,9 +30,11 @@ $lang = array_merge($lang, [
 	'ACP_GALLERY_CLEANUP_EXPLAIN'	=> 'Здесь вы можете удалить некоторые остатки.',
 
 	'CLEAN_AUTHORS_DONE'			=> 'Изображения без действительного автора удалены',
-	'CLEAN_CHANGED'					=> 'Автор изменено на "Гость"',
+	'CLEAN_CHANGED'					=> 'Автор изменён на «%s».',
 	'CLEAN_COMMENTS_DONE'			=> 'Комментарии без действительного автора удалены',
 	'CLEAN_ENTRIES_DONE'			=> 'Файлы без записи в Базе данных удалены',
+	'CLEAN_ENTRIES_MOVED'			=> 'Файлы перемещены в папку импорта.',
+	'CLEAN_ENTRIES_FAILED'			=> 'Не удалось обработать некоторые файлы. Их оригиналы сохранены. Перед повторной попыткой проверьте исходную папку и папку импорта.',
 	'CLEAN_GALLERY'					=> 'Чистить галерею',
 	'CLEAN_GALLERY_ABORT'			=> 'Отменить очистку!',
 	'CLEAN_NO_ACTION'				=> 'Никакие действия не завершены. Что-то пошло не так!',
@@ -40,12 +42,14 @@ $lang = array_merge($lang, [
 	'CLEAN_PERSONALS_BAD_DONE'		=> 'Личные альбомы выбранных пользователей удаленны',
 	'CLEAN_PRUNE_DONE'				=> 'Изображения успешно очищены',
 	'CLEAN_PRUNE_NO_PATTERN'		=> 'Нет поискового шаблона',
+	'CLEAN_SOURCE_UNAVAILABLE'		=> 'Исходная папка галереи недоступна. Перед повторной попыткой убедитесь, что папка существует и доступна для чтения.',
 	'CLEAN_SOURCES_DONE'			=> 'Изображения без файла удалены',
 
 	'CONFIRM_CLEAN'					=> 'Это действие не может быть отменено!',
 	'CONFIRM_CLEAN_AUTHORS'			=> 'Удалить изображеиня без действительного автора?',
 	'CONFIRM_CLEAN_COMMENTS'		=> 'Удалить комментарии без действительного автора?',
 	'CONFIRM_CLEAN_ENTRIES'			=> 'Файлы без записей в БД удалить?',
+	'CONFIRM_MOVE_ENTRIES'			=> 'Переместить выбранные файлы в папку импорта? Существующие файлы будут сохранены.',
 	'CONFIRM_CLEAN_PERSONALS'		=> 'Удалить личные альбомы без действительных владельцев?<br /><strong>» %s</strong>',
 	'CONFIRM_CLEAN_PERSONALS_BAD'	=> 'Удалить личные альбомы выбранных пользователей?<br /><strong>» %s</strong>',
 	'CONFIRM_CLEAN_SOURCES'			=> 'Изображения без файла удалить?',
@@ -81,5 +85,4 @@ $lang = array_merge($lang, [
 	'CLEAN_USER_NOT_FOUND'	=> 'The user you selected does not exists!',
 
 	'GALLERY_CORE_NOT_FOUND'		=> 'Сначала необходимо установить и включить расширение phpBB Gallery Core.',
-	'EXTENSION_ENABLE_SUCCESS'		=> 'Расширение успешно включено.',
 ]);
