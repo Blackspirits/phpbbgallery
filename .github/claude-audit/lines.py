@@ -556,6 +556,36 @@ def check(ok, error):
     if not ok:
         raise ValueError(error)
 
+
+# Only the incomplete group changes. Keep every previously reviewed range and test.
+SPLIT = {'galeria-testes': ([24, 25, 61, 62, 63, 64, 65, 66], ['R13']),
+ 'galeria-envios': ([67, 68, 69, 102, 103, 104, 105, 106], ['O09', 'R18']),
+ 'subscricoes': ([70,
+                  71,
+                  363,
+                  365,
+                  366,
+                  367,
+                  368,
+                  377,
+                  378,
+                  379,
+                  380,
+                  381,
+                  382,
+                  383],
+                 ['F-033', 'F-043', 'H13', 'H14']),
+ 'painel': ([369, 370, 371, 372, 373, 374, 375, 376], ['F-012', 'H06'])}
+INTEGRATION_TESTS = {'galeria-testes': 9, 'galeria-envios': 24, 'subscricoes': 5, 'painel': 7}
+old_files = GROUPS.pop('integracao')
+old_fixes = FIXES.pop('integracao')
+assert EXPECTED.pop('integracao') == sum(INTEGRATION_TESTS.values())
+assert sorted(old_fixes) == sorted(k for ids,keys in SPLIT.values() for k in keys)
+for name,(ids,keys) in SPLIT.items():
+    GROUPS[name] = old_files if name=='galeria-testes' else []
+    FIXES[name] = {k:old_fixes[k] for k in keys}
+    EXPECTED[name] = INTEGRATION_TESTS[name]
+
 def guard():
     data = json.loads(subprocess.check_output(['gh','api',f'repos/{REPO}/pulls/3']))
     check(data['head']['repo']['full_name']==REPO and data['user']['login']=='Blackspirits' and
@@ -617,6 +647,10 @@ def manifest():
     check(counts==expected and len(counts)==119 and len(changes)==11485 and hunks==396,'Incomplete diff')
     result=[]
     for j,(group,path,(minus,plus),lines) in enumerate(blocks,1):
+        if group=='galeria-testes':
+            parts=[name for name,(ids,keys) in SPLIT.items() if j in ids]
+            check(len(parts)==1,'Integration partition')
+            group=parts[0]
         span=lambda nums: '-' if not nums else str(nums[0]) if len(nums)==1 else str(nums[0])+'–'+str(nums[-1])
         result.append(dict(id=f'B{j:03}',group=group,path=path,removed=len(minus),added=len(plus),
                            old=span(minus),new=span(plus),diff='\n'.join(lines)))
@@ -739,7 +773,7 @@ def publish(folder,blocks):
     for prefix,title,link in [('F','44 pontos originais','2#issuecomment-8093050260'),('O','18 observações anteriores','3#issuecomment-8146133027'),('R','Riscos anteriores e cenários adicionais','3#issuecomment-8147582819'),('A','Outros pontos de 984139d','3#issuecomment-8148833412'),('T','Verificações adicionais e alterações mais recentes','3#issuecomment-8153077570'),('H','26 hipóteses e lacunas de 3807111','3#issuecomment-8153570502')]:
         lines.extend(['### ['+title+']('+pr+link+')','\n'.join(fixes[k] for k in sorted(fixes) if k.startswith(prefix))])
     lines.extend(['### Ensaios iniciados por Claude Code',
-           'Os conjuntos de testes em Linux podem sobrepor-se. A lista com os resultados está nos [resumos da revisão]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52361653229).',
+           'Os conjuntos de testes em Linux podem sobrepor-se. Os primeiros [15 grupos validados](https://github.com/Blackspirits/phpbbgallery/actions/runs/52362469956) foram mantidos. Os 38 blocos e 45 testes de integração foram repartidos pelos [quatro grupos finais]('+run+'). A referência a Windows e a outras bases de dados vem do [CI separado](https://github.com/Blackspirits/phpbbgallery/actions/runs/52361653229).',
            '| Grupo | Passaram | Falharam ou deram erro | Ignorados |\n|---|---:|---:|---:|\n'+'\n'.join(proof),
            '### Âmbito e limites','\n'.join(limits)])
     intro='\n\n'.join(lines)
@@ -751,7 +785,7 @@ def publish(folder,blocks):
             details.append('- {id} −{old} / +{new} · '.format(**b)+notes[b['id']])
     appendix='\n\n<details><summary>Conclusões por bloco · linhas na base (−) e no PR (+)</summary>\n'+'\n'.join(details)+'\n\n</details>'
     if len(intro)+len(appendix)>64000:
-        appendix='\n\nAs conclusões individuais estão nos [resumos dos grupos]('+run+').\n\n'+'\n'.join(
+        appendix='\n\nAs conclusões individuais estão nos [15 grupos anteriores](https://github.com/Blackspirits/phpbbgallery/actions/runs/52362469956) e nos [quatro grupos finais]('+run+').\n\n'+'\n'.join(
             '- \x60'+path+'\x60 · '+', '.join(b['id'] for b in blocks if b['path']==path) for path in dict.fromkeys(b['path'] for b in blocks))
     if len(intro)+len(appendix)>65000:
         appendix='\n\nNotas individuais nos [resumos dos grupos]('+run+').'
