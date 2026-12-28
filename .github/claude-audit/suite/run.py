@@ -81,7 +81,8 @@ def personal(board):
     results = []
     for orphan in (False, True):
         with fresh(board) as site:
-            results.append(web.personal(site, orphan))
+            count, present = web.personal(site, orphan)
+            results.append(f'contador 1 → {count}, publicadas fora do álbum {present}')
     return {'personal': f'UCP, álbum vazio {results[0]}. Com um envio por concluir {results[1]}.'}
 
 

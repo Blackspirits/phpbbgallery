@@ -160,9 +160,10 @@ class moderate
 	 * @param array|int $image_ids
 	 * @param string    $permission
 	 * @param int       $route_album_id
+	 * @param array     $album_names Names of the authorized source albums, indexed by ID
 	 * @return array Album ID => image IDs
 	 */
-	protected function get_authorized_image_groups($image_ids, $permission, $route_album_id = 0)
+	protected function get_authorized_image_groups($image_ids, $permission, $route_album_id = 0, &$album_names = array())
 	{
 		$groups = array();
 		foreach (array_unique(array_map('intval', (array) $image_ids)) as $image_id)
@@ -181,7 +182,8 @@ class moderate
 			}
 			if (!isset($groups[$source_album_id]))
 			{
-				$this->require_album_permission($permission, $source_album_id);
+				$source = $this->require_album_permission($permission, $source_album_id);
+				$album_names[$source_album_id] = $source['album_name'];
 				$groups[$source_album_id] = array();
 			}
 			$groups[$source_album_id][] = $image_id;
@@ -288,24 +290,38 @@ class moderate
 		$submitted_ids = array_values(array_filter(array_map('intval', $submitted_ids)));
 		if (!empty($submitted_ids))
 		{
-			$image_groups = $this->get_authorized_image_groups($submitted_ids, 'm_status', $album_id);
+			$album_names = array();
+			$image_groups = $this->get_authorized_image_groups($submitted_ids, 'm_status', $album_id, $album_names);
 			if (confirm_box(true))
 			{
 				$count = 0;
 				if ($action == 'approve')
 				{
+					$quota_warnings = array();
 					foreach ($image_groups as $source_album_id => $approve_array)
 					{
 						$changed = $this->image->approve_images($approve_array, $source_album_id);
 						if ($changed === false)
 						{
-							trigger_error('ALBUM_REACHED_QUOTA');
+							if (count($image_groups) === 1)
+							{
+								trigger_error('ALBUM_REACHED_QUOTA');
+							}
+							// Each album commits separately. Report its quota without
+							// hiding earlier approvals or skipping the remaining albums.
+							$quota_warnings[] = '<strong>' . utf8_htmlspecialchars(htmlspecialchars_decode($album_names[$source_album_id])) .
+								'</strong><br />' . $this->language->lang('ALBUM_REACHED_QUOTA');
+							continue;
 						}
 						$this->album->update_info($source_album_id);
 						$count += $changed;
 					}
 
 					$message = $this->language->lang('WAITING_APPROVED_IMAGE', $count);
+					if ($quota_warnings)
+					{
+						trigger_error($message . '<br /><br />' . implode('<br /><br />', $quota_warnings));
+					}
 					$this->url->meta_refresh(3, $back_link);
 					trigger_error($message);
 				}

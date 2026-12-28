@@ -203,32 +203,39 @@ class GalleryTests(unittest.TestCase):
                 f.login()
                 if pending:
                     form = self.upload_edit_form(f, album, [('photo.jpg', jpeg())])
+                    key = f.value('SELECT image_id FROM g_gallery_images')
                 else:
                     f.upload(album, 'photo.jpg', jpeg())
                     key = f.value('SELECT image_id FROM g_gallery_images')
                     form = f.visit(f'app.php/gallery/image/{key}/edit').get_element_by_id('postform')
-                row = f.sql('SELECT * FROM g_gallery_images').fetchone()
-                path = f.source / f.value('SELECT image_filename FROM g_gallery_images')
-                cache = f.source.parent / 'medium' / path.name
-                cache.write_bytes(b'old preview')
-                data = path.read_bytes()
-                before = set(f.source.iterdir())
-                f.sql("""CREATE TRIGGER refused BEFORE UPDATE OF image_name ON g_gallery_images
-                         BEGIN SELECT RAISE(ABORT, 'fixture'); END""")
-                doc = f.submit(form, **{'rotate[0]': '90', 'image_name[0]': 'Edited', 'submit': 'Submit'})
-                self.assertEqual(f.sql('SELECT * FROM g_gallery_images').fetchone(), row)
-                self.assertEqual(path.read_bytes(), data)
-                self.assertEqual(set(f.source.iterdir()), before)
-                self.assertEqual(cache.read_bytes(), b'old preview')
-                self.assertEqual(f.status, 200)
-                self.assertIn('SQL error', doc.text_content())
-                f.sql('DROP TRIGGER refused')
-                retry = doc.get_element_by_id('postform')
-                f.submit(retry, **{'rotate[0]': '90', 'submit': 'Submit'})
-                self.assertEqual(f.sql('SELECT image_name,image_status FROM g_gallery_images').fetchone(), ('Edited', 1))
-                self.assertFalse(cache.exists())
-                with Image.open(path) as result:
-                    self.assertEqual(result.size, (320, 480))
+                self.check_failed_rotation_and_retry(f, key, form, '90')
+
+    def check_failed_rotation_and_retry(self, f, key, form, angle):
+        row = f.sql('SELECT * FROM g_gallery_images WHERE image_id=?', key).fetchone()
+        path = f.source / f.value('SELECT image_filename FROM g_gallery_images WHERE image_id=?', key)
+        with Image.open(path) as original:
+            width, height = original.size
+        cache = f.source.parent / 'medium' / path.name
+        cache.write_bytes(b'old preview')
+        data = path.read_bytes()
+        before = set(f.source.iterdir())
+        f.sql("""CREATE TRIGGER refused BEFORE UPDATE OF image_name ON g_gallery_images
+                 BEGIN SELECT RAISE(ABORT, 'fixture'); END""")
+        doc = f.submit(form, **{'rotate[0]': angle, 'image_name[0]': 'Edited', 'submit': 'Submit'})
+        self.assertEqual(f.sql('SELECT * FROM g_gallery_images WHERE image_id=?', key).fetchone(), row)
+        self.assertEqual(path.read_bytes(), data)
+        self.assertEqual(set(f.source.iterdir()), before)
+        self.assertEqual(cache.read_bytes(), b'old preview')
+        self.assertEqual(f.status, 200)
+        self.assertIn('SQL error', doc.text_content())
+        f.sql('DROP TRIGGER refused')
+        retry = doc.get_element_by_id('postform')
+        f.submit(retry, **{'rotate[0]': angle, 'submit': 'Submit'})
+        self.assertEqual(f.sql('SELECT image_name,image_status FROM g_gallery_images WHERE image_id=?', key).fetchone(),
+                         ('Edited', 1))
+        self.assertFalse(cache.exists())
+        with Image.open(path) as result:
+            self.assertEqual(result.size, (height, width))
 
     def test_rotation_handles_commit_failure_and_lost_reply(self):
         f, album = self.forum()
@@ -293,7 +300,7 @@ class GalleryTests(unittest.TestCase):
                 Image.new('RGB', (110, 75), 'red').save(target, fmt)
                 f.sql('UPDATE g_gallery_images SET image_filename=? WHERE image_id=?', target.name, key)
                 form = f.visit(f'app.php/gallery/image/{key}/edit').get_element_by_id('postform')
-                f.submit(form, **{'rotate[0]': '270', 'submit': 'Submit'})
+                self.check_failed_rotation_and_retry(f, key, form, '270')
                 self.assertEqual(f.status, 200)
                 with Image.open(target) as saved:
                     self.assertEqual((saved.format, saved.size), (fmt, (75, 110)))

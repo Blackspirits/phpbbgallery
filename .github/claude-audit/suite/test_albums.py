@@ -673,3 +673,46 @@ class AlbumTests(unittest.TestCase):
             self.assertEqual(f.value("SELECT COUNT(*) FROM g_gallery_log WHERE log_action='disapprove'"), 0)
             self.assertEqual(f.value('SELECT image_status FROM g_gallery_images WHERE image_id=?', photo), 1)
             self.assertTrue(path.exists())
+
+    def test_global_approval_reports_each_full_album_without_skipping_others(self):
+        for full_first in (True, False):
+            with self.subTest(full_first=full_first), fresh(self.template) as f:
+                available = f.album('Has space')
+                full = f.album('Full &amp; final', left=3, right=4)
+                f.role(available)
+                f.role(full)
+                f.sql('UPDATE g_gallery_roles SET m_status=1')
+                f.config('album_images', 1)
+                f.config('num_images', 1)
+                eligible, _ = f.photo(available, 'Eligible', status=0)
+                blocked, _ = f.photo(full, 'Blocked', status=0)
+                f.photo(full, 'Existing')
+                f.login()
+                f.sql("INSERT OR REPLACE INTO g_gallery_users(user_id,user_permissions,user_images) VALUES(2,'',1)")
+
+                route = 'app.php/gallery/moderate/approve'
+                order = [(full, blocked), (available, eligible)]
+                if not full_first:
+                    order.reverse()
+                fields = {f'approval[{album}][]': photo for album, photo in order}
+                pending = f.visit(route, {**fields, 'action[approve]': '1'})
+                self.assertEqual(pending.xpath('//input[starts-with(@name,"approval[")]/@name'), list(fields))
+                page = confirm(f, pending)
+                self.assertEqual(f.status, 200)
+                states = dict(f.sql('SELECT image_id,image_status FROM g_gallery_images'))
+                self.assertEqual((states[eligible], states[blocked]), (1, 0))
+                message = page.get_element_by_id('page-body').text_content()
+                self.assertIn('1 image approved', message)
+                self.assertIn('Full & final', message)
+                self.assertIn('reached the quota', message)
+
+                # A single full album still returns the original quota message.
+                single = confirm(f, f.visit(route, {f'approval[{full}][]': blocked, 'action[approve]': '1'}))
+                self.assertIn('reached the quota', single.text_content())
+                self.assertNotIn('No images approved', single.text_content())
+                self.assertEqual(list(f.sql("SELECT album,image FROM g_gallery_log WHERE log_action='approve'")),
+                                 [(available, eligible)])
+                self.assertEqual(dict(f.sql('SELECT album_id,album_images FROM g_gallery_albums')),
+                                 {available: 1, full: 1})
+                self.assertEqual(int(setting(f, 'num_images')), 2)
+                self.assertEqual(f.value('SELECT user_images FROM g_gallery_users WHERE user_id=2'), 2)

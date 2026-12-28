@@ -226,7 +226,7 @@ def personal(f, orphan):
     require(f.value('SELECT COUNT(*) FROM g_gallery_albums WHERE album_id=?', album) == 0)
     count = f.value('SELECT user_images FROM g_gallery_users WHERE user_id=2')
     present = f.value('SELECT COUNT(*) FROM g_gallery_images WHERE image_id=?', public)
-    return f'contador 1 → {count}, publicadas fora do álbum {present}'
+    return count, present
 
 
 def administration(f):

@@ -31,7 +31,8 @@ async function run(phpbb, gallery) {
             widget._trigger('done', null, {context: first, result: {files: [{error: 'empty.jpg'}, photo('A'), photo('B')]}});
         });
         const rows = page.locator('.containuploads > .uploadImage');
-        await rows.first().waitFor({timeout: 3000});
+        // The widget replaces each placeholder in a separate transition.
+        await rows.nth(4).waitFor({timeout: 3000});
         assert.equal(await rows.count(), 5);
         assert.equal(await rows.first().locator('.error').textContent(), 'empty.jpg');
         assert.equal(await rows.locator('.preview img').count(), 4);

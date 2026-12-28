@@ -79,3 +79,16 @@ class ExifTests(unittest.TestCase):
                 else:
                     self.assertFalse(page.xpath('//*[@id="exif_data_fieldset"]'))
                     self.assertEqual((state, data), (0, ''))
+
+    def test_damaged_exif_cache_without_tags_preserves_raw_data(self):
+        f = self.f
+        key, _ = f.photo(self.album)
+        damaged = '{"IFD0":'
+        f.sql('UPDATE g_gallery_images SET image_has_exif=3,image_exif_data=? WHERE image_id=?', damaged, key)
+        for visit in (1, 2):
+            with self.subTest(visit=visit):
+                page = f.visit(f'app.php/gallery/image/{key}')
+                self.assertEqual(f.status, 200)
+                self.assertFalse(page.xpath('//*[@id="exif_data_fieldset"]'))
+                row = f.sql('SELECT image_has_exif,image_exif_data FROM g_gallery_images WHERE image_id=?', key)
+                self.assertEqual(row.fetchone(), (0, damaged))

@@ -7,6 +7,7 @@ import unittest
 from PIL import Image
 
 from lab import MODULES, denied_access, fresh, install, jpeg, php
+from web import personal
 
 
 class ReviewFollowupTest(unittest.TestCase):
@@ -120,3 +121,52 @@ class ReviewFollowupTest(unittest.TestCase):
             with Image.open(path) as image:
                 self.assertEqual(image.size, (320, 480))
             self.assertEqual(set(f.source.iterdir()), files)
+
+    def test_personal_album_deletion_keeps_other_public_photos_and_counts(self):
+        for unfinished in (False, True):
+            with self.subTest(unfinished=unfinished), fresh(self.template) as f:
+                self.assertEqual(personal(f, unfinished), (1, 1))
+                self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 1)
+                self.assertEqual(f.value("SELECT config_value FROM g_config WHERE config_name='phpbb_gallery_num_images'"), '1')
+
+    def test_personal_directory_filters_and_pagination(self):
+        with fresh(self.template) as f:
+            f.config('pegas_index_album', 0)
+            f.role(system=-3)
+            f.role(system=-2)
+            authors = [(2, 'admin'), (3, 'Zita'), (4, 'Zoe'), (5, '7days')]
+            for user, name in authors:
+                f.sql('UPDATE g_users SET username=?,username_clean=? WHERE user_id=?', name, name.lower(), user)
+                album = f.album(name)
+                f.sql('UPDATE g_gallery_albums SET album_user_id=? WHERE album_id=?', user, album)
+                f.role(album)
+            f.config('num_pegas', len(authors))
+            f.config('items_per_page', 1)
+            f.purge()
+            f.login()
+
+            def check_page(url, expected):
+                page = f.visit(url)
+                self.assertEqual(f.status, 200)
+                links = page.xpath('//a[contains(@href,"gallery/album/")]/text()')
+                self.assertEqual([name for _, name in authors if name in links], [expected])
+                return page
+
+            root = 'app.php/gallery/users?first_char='
+            check_page(root + 'a', 'admin')
+            check_page(root + 'other', '7days')
+            page = check_page(root + 'Z', 'Zita')
+            second = page.xpath('//a[contains(@href,"gallery/users/2")]/@href')
+            self.assertTrue(second)
+            page = check_page(second[0], 'Zoe')
+            back = page.xpath('//div[contains(@class,"pagination")]//a[contains(@href,"gallery/users")]/@href')
+            self.assertTrue(back)
+            check_page(back[0], 'Zita')
+            for allowed in (0, 1, 0):
+                f.sql('UPDATE g_gallery_roles SET a_list=?', allowed)
+                f.sql("UPDATE g_gallery_users SET user_permissions='' WHERE user_id=2")
+                f.purge()
+                doc = f.visit('app.php/gallery')
+                self.assertEqual(f.status, 200)
+                links = doc.xpath('//a[@class="forumtitle" and contains(@href,"gallery/users")]')
+                self.assertEqual([link.text_content() for link in links], ['Total personal galleries: 4'] if allowed else [])
