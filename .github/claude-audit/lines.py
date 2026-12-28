@@ -13,7 +13,8 @@ REPO = 'Blackspirits/phpbbgallery'
 GROUPS = {
     'integracao': range(6, 11), 'limpeza': range(14, 25),
     'importacao': [3, *range(25, 34)], 'albuns': range(34, 41),
-    'imagens': range(41, 51), 'exif-ci': [1,2,4,5,11,12,13,*range(51,63)],
+    'imagens-entrada': range(41, 44), 'imagens-gestao': range(44, 51),
+    'exif-ci': [1,2,4,5,11,12,13,*range(51,63)],
     'phpunit': range(63, 70), 'funcionais': [70],
 }
 FIXES = {
@@ -162,8 +163,8 @@ def publish(folder,blocks):
     check(len(notes)==len(blocks),'Missing review notes')
     run=f"https://github.com/{REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
     lines=[f'### [Claude Code · revisão linha a linha]({run}) · PR #3 · \x60{HEAD[:7]}\x60',
-           f'Foram entregues a Claude Code **70 ficheiros, 3 031 linhas adicionadas e 1 554 removidas**. Os 281 trechos do diff entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Todos têm uma conclusão e os oito grupos declararam cobertura integral. A validação verifica a correspondência das linhas e das respostas. Não garante a ausência de erros.',
-           'Esta revisão é por inspeção. [Testes automáticos no mesmo commit](https://github.com/Blackspirits/phpbbgallery/actions/runs/52259637470).',
+           f'Foram entregues a Claude Code **70 ficheiros, 3 031 linhas adicionadas e 1 554 removidas**. Os 281 trechos do diff entre \x60{BASE[:7]}\x60 e \x60{HEAD[:7]}\x60 foram divididos em {len(blocks)} blocos. Todos têm uma conclusão e os nove grupos declararam cobertura integral. A validação verifica a correspondência das linhas e das respostas. Não garante a ausência de erros.',
+           'Esta revisão é por inspeção. Reúne [sete grupos da primeira execução](https://github.com/Blackspirits/phpbbgallery/actions/runs/52259914095) e os dois grupos de imagens desta execução. [Testes automáticos no mesmo commit](https://github.com/Blackspirits/phpbbgallery/actions/runs/52259637470).',
            '### Veredictos sobre as quatro correções','\n'.join(fixes),'### Observações a confirmar']
     lines.extend(['- '+s for s in issues] or ['Sem problema adicional assinalado pelos revisores.'])
     lines.extend(['### Âmbito e limites','\n'.join(limits)])
@@ -176,7 +177,7 @@ def publish(folder,blocks):
             details.append('- {id} −{old} / +{new} · '.format(**b)+notes[b['id']])
     appendix='\n\n<details><summary>Conclusões por bloco · linhas na base (−) e no PR (+)</summary>\n'+'\n'.join(details)+'\n\n</details>'
     if len(intro)+len(appendix)>64000:
-        appendix='\n\nAs conclusões individuais estão nos resumos de cada grupo na [execução]('+run+').\n\n'+'\n'.join(
+        appendix='\n\nAs conclusões individuais estão nos resumos dos [sete grupos iniciais](https://github.com/Blackspirits/phpbbgallery/actions/runs/52259914095) e dos [dois grupos de imagens]('+run+').\n\n'+'\n'.join(
             '- \x60'+path+'\x60 · '+', '.join(b['id'] for b in blocks if b['path']==path) for path in dict.fromkeys(b['path'] for b in blocks))
     check(len(intro+appendix)<=65000,'Comment too large')
     return intro+appendix
