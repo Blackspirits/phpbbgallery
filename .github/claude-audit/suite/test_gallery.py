@@ -1,5 +1,6 @@
 """Regression checks using the actual upload, edit, UCP and EXIF pages."""
 
+import json
 from pathlib import Path
 import tempfile
 import time
@@ -180,3 +181,31 @@ class GalleryTests(unittest.TestCase):
                     self.assertIn('TestLens', block.text_content())
                     self.assertTrue(block.xpath('summary'))
                     self.assertEqual('open' in block.attrib, bool(state))
+
+    def test_exif_cache_survives_resize_and_reads_legacy_metadata(self):
+        f, album = self.forum()
+        f.login()
+        f.upload(album, 'resized.jpeg', jpeg((1800, 900), exif=True))
+        key, status, data = f.sql('SELECT image_id,image_has_exif,image_exif_data FROM g_gallery_images').fetchone()
+        self.assertEqual(status, 3)
+        with self.subTest('new metadata'):
+            self.assertEqual(json.loads(data)['IFD0']['Model'], 'TestLens')
+
+        # On older boards the original EXIF may only exist in the database.
+        model = 'Câmara "A"; B'
+        legacy = ('a:2:{s:4:"IFD0";a:1:{s:5:"Model";s:%d:"%s";}'
+                  's:4:"EXIF";a:2:{s:15:"ISOSpeedRatings";i:400;s:7:"FNumber";s:5:"28/10";}}'
+                  % (len(model.encode()), model))
+        for value in (legacy, legacy[:-2], legacy + 'trailing', '{"EXIF":{"FNumber":"invalid"}}', ''):
+            with self.subTest(cache=value):
+                f.sql('UPDATE g_gallery_images SET image_exif_data=? WHERE image_id=?', value, key)
+                page = f.visit(f'app.php/gallery/image/{key}')
+                self.assertEqual(f.status, 200)
+                if value == legacy:
+                    details = page.get_element_by_id('exif_data_fieldset').text_content()
+                    self.assertIn(model, details)
+                    self.assertIn('400', details)
+                    self.assertIn('F/2.8', details)
+                else:
+                    self.assertFalse(page.xpath('//*[@id="exif_data_fieldset"]'))
+                self.assertEqual(f.value('SELECT image_exif_data FROM g_gallery_images'), value)

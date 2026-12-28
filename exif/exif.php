@@ -61,7 +61,7 @@ class exif
 	public $status		= 2;
 
 	/**
-	* Full data array, but serialized to a string
+	* Filtered EXIF data encoded for storage
 	*/
 	public $serialized	= '';
 
@@ -104,7 +104,7 @@ class exif
 	* Interpret the values from the database, and read the data if we don't have it.
 	*
 	* @param	int		$status		Value of a status constant (see beginning of the class)
-	* @param	mixed	$data		Either an empty string or the serialized array of the Exif from the database
+	* @param	mixed	$data		The cached EXIF string from the database, if available
 	*/
 	public function interpret($status, $data)
 	{
@@ -112,7 +112,9 @@ class exif
 		$this->status = $status;
 		if ($this->status == self::DBSAVED)
 		{
-			$this->data = @unserialize($data);
+			$data = (string) $data;
+			$cached = (strpos($data, 'a:') === 0) ? legacy_cache::decode($data) : json_decode($data, true, 5);
+			$this->data = $this->filter_data($cached);
 		}
 		else if (($this->status == self::AVAILABLE) || ($this->status == self::UNKNOWN))
 		{
@@ -134,27 +136,9 @@ class exif
 
 		if (!empty($this->data["EXIF"]))
 		{
-			// Unset invalid Exif's
-			foreach ($this->data as $key => $array)
-			{
-				if (!in_array($key, self::$allowed_groups))
-				{
-					unset($this->data[$key]);
-				}
-				else
-				{
-					foreach ($this->data[$key] as $subkey => $array)
-					{
-						if (!in_array($subkey, self::$allowed_keys))
-						{
-							unset($this->data[$key][$subkey]);
-						}
-					}
-				}
-			}
-
-			$this->serialized = serialize($this->data);
-			$this->status = self::DBSAVED;
+			$this->data = $this->filter_data($this->data);
+			$this->serialized = json_encode($this->data);
+			$this->status = ($this->serialized !== false) ? self::DBSAVED : self::UNKNOWN;
 		}
 		else
 		{
@@ -165,6 +149,36 @@ class exif
 		{
 			$this->set_status();
 		}
+	}
+
+	/**
+	* Only the displayed scalar fields are needed, for both new and cached records.
+	*/
+	private function filter_data($data)
+	{
+		$filtered = array();
+		foreach (self::$allowed_groups as $group)
+		{
+			foreach (self::$allowed_keys as $key)
+			{
+				$value = $data[$group][$key] ?? null;
+				if (!is_scalar($value))
+				{
+					continue;
+				}
+				if (is_string($value) && !mb_check_encoding($value, 'UTF-8'))
+				{
+					$value = mb_convert_encoding($value, 'UTF-8', 'Windows-1252');
+				}
+				if (in_array($key, array('FocalLength', 'ExposureTime', 'FNumber', 'ExposureBiasValue'), true)
+					&& !preg_match('/^-?[0-9]+\/[0-9]+$/D', $value))
+				{
+					continue;
+				}
+				$filtered[$group][$key] = $value;
+			}
+		}
+		return $filtered;
 	}
 
 	/**
@@ -293,7 +307,7 @@ class exif
 			{
 				$template->assign_block_vars($block, array(
 					'EXIF_NAME'			=> $user->lang[strtoupper($exif)],
-					'EXIF_VALUE'		=> htmlspecialchars($value),
+					'EXIF_VALUE'		=> utf8_htmlspecialchars($value),
 				));
 			}
 			$template->assign_vars(array(
