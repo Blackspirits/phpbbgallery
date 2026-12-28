@@ -304,8 +304,10 @@ class cleanup
 	/**
 	 * The moderation service validates each image against a single album.
 	 * Derive both that album and its filename map from current database rows.
+	 * Albums commit separately. Preserve their actual deletions for the admin
+	 * log even if the next album or a post-commit file removal fails.
 	 */
-	private function delete_matching_images($where, $missing_only = false, $include_orphans = false, &$removed = null)
+	private function delete_matching_images($where, &$removed, $missing_only = false, $include_orphans = false)
 	{
 		$sql = 'SELECT image_id, image_album_id, image_filename, image_status
 			FROM ' . $this->images_table . '
@@ -331,15 +333,11 @@ class cleanup
 		}
 		$this->db->sql_freeresult($result);
 
-		$count = 0;
+		$removed = array();
 		foreach ($albums as $album_id => $files)
 		{
 			$ok = $this->moderate->delete_images(array_keys($files), $files, $album_id, $deleted);
-			$count += count($deleted);
-			if (is_array($removed))
-			{
-				$removed += $deleted;
-			}
+			$removed += $deleted;
 			if (!$ok)
 			{
 				return false;
@@ -351,7 +349,7 @@ class cleanup
 		{
 			return false;
 		}
-		return $count;
+		return true;
 	}
 
 	public function delete_images($image_ids, &$removed = null)
@@ -361,17 +359,16 @@ class cleanup
 		{
 			return 'CLEAN_SOURCE_UNAVAILABLE';
 		}
-		$count = $this->delete_matching_images($this->db->sql_in_set('image_id', (array) $image_ids, false, true), true, false, $removed);
-		if ($count === false)
+		$ok = $this->delete_matching_images($this->db->sql_in_set('image_id', (array) $image_ids, false, true), $removed, true);
+		if ($removed)
+		{
+			$this->log->add_log('admin', 'clean_deleteentries', 0, 0, array('LOG_CLEANUP_DELETE_ENTRIES', count($removed)));
+		}
+		if (!$ok)
 		{
 			return 'CLEAN_ENTRIES_FAILED';
 		}
-		if (!$count)
-		{
-			return 'CLEAN_NO_ACTION';
-		}
-		$this->log->add_log('admin', 'clean_deleteentries', 0, 0, array('LOG_CLEANUP_DELETE_ENTRIES', $count));
-		return 'CLEAN_SOURCES_DONE';
+		return $removed ? 'CLEAN_SOURCES_DONE' : 'CLEAN_NO_ACTION';
 	}
 
 	/**
@@ -443,17 +440,16 @@ class cleanup
 	{
 		$where = $this->db->sql_in_set('image_id', (array) $image_ids, false, true) . '
 			AND image_user_id NOT IN (SELECT user_id FROM ' . USERS_TABLE . ')';
-		$count = $this->delete_matching_images($where);
-		if ($count === false)
+		$ok = $this->delete_matching_images($where, $removed);
+		if ($removed)
+		{
+			$this->log->add_log('admin', 'clean_deletenoauthors', 0, 0, array('LOG_CLEANUP_DELETE_NO_AUTHOR', count($removed)));
+		}
+		if (!$ok)
 		{
 			return 'CLEAN_ENTRIES_FAILED';
 		}
-		if (!$count)
-		{
-			return 'CLEAN_NO_ACTION';
-		}
-		$this->log->add_log('admin', 'clean_deletenoauthors', 0, 0, array('LOG_CLEANUP_DELETE_NO_AUTHOR', $count));
-		return 'CLEAN_AUTHORS_DONE';
+		return $removed ? 'CLEAN_AUTHORS_DONE' : 'CLEAN_NO_ACTION';
 	}
 
 	public function delete_author_comments($comment_ids)
@@ -503,7 +499,7 @@ class cleanup
 		}
 
 		$where = $this->db->sql_in_set('image_album_id', $delete_albums);
-		if ($this->delete_matching_images($where, false, true) === false)
+		if (!$this->delete_matching_images($where, $removed, false, true))
 		{
 			return array('CLEAN_ENTRIES_FAILED');
 		}
@@ -561,12 +557,16 @@ class cleanup
 				return 'CLEAN_PRUNE_NO_PATTERN';
 			}
 		}
-		$count = $this->delete_matching_images(implode(' AND ', $where));
-		if ($count === false)
+		$ok = $this->delete_matching_images(implode(' AND ', $where), $removed);
+		foreach ($removed as $image_id => $filename)
+		{
+			$this->log->add_log('admin', 'clean_prune', 0, 0, array('LOG_GALLERY_DELETED', '#' . $image_id));
+		}
+		if (!$ok)
 		{
 			return 'CLEAN_ENTRIES_FAILED';
 		}
-		return $count ? 'CLEAN_PRUNE_DONE' : 'CLEAN_NO_ACTION';
+		return $removed ? 'CLEAN_PRUNE_DONE' : 'CLEAN_NO_ACTION';
 	}
 
 	public function lang_prune_pattern($pattern)

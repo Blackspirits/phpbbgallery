@@ -1,4 +1,5 @@
 """Regression checks for the Cleanup ACP on an isolated phpBB board."""
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -430,11 +431,16 @@ class CleanupTest(unittest.TestCase):
         key, path = f.photo(self.album, 'Keep')
         before = path.read_bytes()
         fields = {'prune_album_ids[]': [self.album], 'prune': 'Prune', 'prune_time_check': 1}
-        for date, token in [('2032-02-29', 'invalid'), ('2030-02-31', None),
+        for date, token in [('2032-02-29', 'invalid'), ('2032-02-29', 'missing'), ('2030-02-31', None),
                             ('2030-01-02suffix', None), ('0030-01-02', None)]:
             with self.subTest(date=date):
-                change = {'form_token': token} if token else {}
-                doc = f.submit(self.form(), prune_time=date, **fields, **change)
+                form = self.form()
+                if token == 'missing':
+                    form.xpath('.//input[@name="form_token"]')[0].drop_tree()
+                    self.assertNotIn('form_token', dict(form.form_values()))
+                elif token:
+                    form.fields['form_token'] = token
+                doc = f.submit(form, prune_time=date, **fields)
                 self.assertEqual(f.status, 200)
                 self.assertTrue(doc.xpath('//*[contains(@class,"errorbox")]'))
                 self.assertFalse(doc.xpath('//input[@name="confirm"]'))
@@ -459,6 +465,40 @@ class CleanupTest(unittest.TestCase):
         self.assertFalse(one.exists() or two.exists())
         self.assertTrue(path.exists())
         self.assertEqual(f.sql('SELECT image_id FROM g_gallery_images').fetchall(), [(keep,)])
+
+        # Each album commits separately. A failure in the next album must
+        # report the error and still log the first, committed deletion.
+        for mode, action, label in [
+            ('prune', 'clean_prune', 'LOG_GALLERY_DELETED'),
+            ('author', 'clean_deletenoauthors', 'LOG_CLEANUP_DELETE_NO_AUTHOR'),
+            ('source', 'clean_deleteentries', 'LOG_CLEANUP_DELETE_ENTRIES'),
+        ]:
+            with self.subTest(mode=mode):
+                first_id, first_file = f.photo(self.album, 'Removed', 999, 'Former')
+                other_id, other_file = f.photo(second, 'Blocked', 999, 'Former')
+                if mode == 'source':
+                    first_file.unlink()
+                    other_file.unlink()
+                if mode == 'prune':
+                    doc = f.submit(self.form(), **{'prune_album_ids[]': [self.album, second], 'prune': 'Prune'})
+                else:
+                    doc = self.request_delete(self.form(), **{mode + '[]': [first_id, other_id]})
+                before = f.value('SELECT COALESCE(MAX(log_id),0) FROM g_gallery_log')
+                f.sql(f"""CREATE TRIGGER reject_second BEFORE DELETE ON g_gallery_images
+                          WHEN OLD.image_id={other_id} BEGIN SELECT RAISE(ABORT,'denied'); END""")
+                result = confirm(f, doc)
+                f.sql('DROP TRIGGER reject_second')
+                self.assertTrue(result.xpath('//*[contains(@class,"errorbox")]'))
+                self.assertFalse(first_file.exists())
+                self.assertEqual(other_file.exists(), mode != 'source')
+                self.assertEqual(f.sql('SELECT image_id FROM g_gallery_images ORDER BY image_id').fetchall(),
+                                 [(keep,), (other_id,)])
+                logs = list(f.sql("""SELECT description FROM g_gallery_log WHERE log_type='admin'
+                                     AND log_action=? AND log_id>?""", action, before))
+                self.assertEqual([json.loads(row[0]) for row in logs],
+                                 [[label, '#' + str(first_id) if mode == 'prune' else 1]])
+                f.sql('DELETE FROM g_gallery_images WHERE image_id=?', other_id)
+                other_file.unlink(missing_ok=True)
 
     def test_personal_deletion_clears_profile_and_uses_previous_owner(self):
         f = self.f

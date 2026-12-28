@@ -154,6 +154,16 @@ class moderate
 		return $album_data;
 	}
 
+	private function require_move_target($album_id, $moving_target)
+	{
+		$this->require_album_permission('m_move', $moving_target);
+		// Someone may have completed this move while confirmation was pending.
+		if ((int) $album_id === $moving_target)
+		{
+			trigger_error($this->language->lang('MOVED_IMAGES', 0));
+		}
+	}
+
 	/**
 	 * Resolve client-supplied image IDs to their real albums and authorize each album.
 	 *
@@ -554,7 +564,7 @@ class moderate
 			}
 			if ($action === 'move' && $moving_target)
 			{
-				$this->require_album_permission('m_move', $moving_target);
+				$this->require_move_target($album_id, $moving_target);
 			}
 
 			$s_hidden_fields = '<input type="hidden" name="select_action" value="' . $action . '" />';
@@ -947,7 +957,7 @@ class moderate
 
 		if ($moving_target)
 		{
-			$this->require_album_permission('m_move', $moving_target);
+			$this->require_move_target($album_id, $moving_target);
 			$s_hidden_fields = build_hidden_fields(array(
 				'moving_target' => $moving_target,
 			));

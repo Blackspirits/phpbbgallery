@@ -550,14 +550,16 @@ class GalleryTests(unittest.TestCase):
         f.login()
         # A legacy row can contain literal quotes. phpBB form input is stored escaped.
         name = 'Café "A" & B'
-        for title in (name, 'Café &quot;A&quot; &amp; B'):
+        for title, expected in ((name, name), ('Café &quot;A&quot; &amp; B', name),
+                                ("D'Água & Céu", "D'Água & Céu"), ('D&#039;Água &amp; Céu', "D'Água & Céu"),
+                                ('Literal &amp;#039;', 'Literal &#039;')):
             with self.subTest(title=title):
                 f.sql('UPDATE g_gallery_albums SET album_name=?', title)
                 f.sql('UPDATE g_gallery_images SET image_name=?', title)
                 page = f.visit('ucp.php?i=-phpbbgallery-core-ucp-main_module&mode=manage_subscriptions')
                 for item, number in [('album', album), ('image', key)]:
                     box, = page.xpath(f'//input[@name="{item}_id_ary[]"]')
-                    self.assertEqual(box.get('aria-label'), f'{name} (#{number})')
+                    self.assertEqual(box.get('aria-label'), f'{expected} (#{number})')
                     self.assertEqual(box.get('value'), str(number))
                     self.assertEqual(set(box.attrib), {'type', 'name', 'aria-label', 'value'})
 
@@ -566,7 +568,7 @@ class GalleryTests(unittest.TestCase):
         f.sql('INSERT INTO g_gallery_watch (album_id,user_id) VALUES(?,2)', album)
         ids = []
         for n in range(16):
-            key, _ = f.photo(album, f'Photo{n}')
+            key, _ = f.photo(album, f'Photo{n}' if n < 15 else 'D&#039;Água &amp; Céu')
             ids.append(str(key))
             f.sql('INSERT INTO g_gallery_watch (image_id,user_id) VALUES(?,2)', key)
         f.login()
@@ -580,7 +582,9 @@ class GalleryTests(unittest.TestCase):
             self.assertTrue(all(f'Photo{n}' in label for n, label in enumerate(labels)))
         links = page.xpath('//a[contains(@href,"start=15")]/@href')
         self.assertTrue(links)
-        self.assertEqual(f.visit(links[0]).xpath(boxes + '/@value'), ids[15:])
+        second = f.visit(links[0])
+        self.assertEqual(second.xpath(boxes + '/@value'), ids[15:])
+        self.assertEqual(second.xpath(boxes + '/@aria-label'), [f"D'Água & Céu (#{ids[15]})"])
 
     def test_exif_visibility_and_jpeg_extension(self):
         f, album = self.forum()

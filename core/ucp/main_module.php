@@ -954,7 +954,7 @@ class main_module
 			$template->assign_block_vars('album_row', array(
 				'ALBUM_ID'			=> $row['album_id'],
 				'ALBUM_NAME'		=> $row['album_name'],
-				'CHECKBOX_LABEL'	=> utf8_htmlspecialchars(htmlspecialchars_decode($row['album_name'], ENT_COMPAT)) . ' (#' . (int) $row['album_id'] . ')',
+				'CHECKBOX_LABEL'	=> utf8_htmlspecialchars(htmlspecialchars_decode($row['album_name'], ENT_QUOTES)) . ' (#' . (int) $row['album_id'] . ')',
 				'U_VIEW_ALBUM'		=> $phpbb_gallery_url->show_album($row['album_id']),
 				'ALBUM_DESC'		=> generate_text_for_display($row['album_desc'], $row['album_desc_uid'], $row['album_desc_bitfield'], $row['album_desc_options']),
 
@@ -1023,7 +1023,7 @@ class main_module
 				'ALBUM_NAME'		=> $row['album_name'],
 				'IMAGE_ID'			=> $row['image_id'],
 				'IMAGE_NAME'		=> $row['image_name'],
-				'CHECKBOX_LABEL'	=> utf8_htmlspecialchars(htmlspecialchars_decode($row['image_name'], ENT_COMPAT)) . ' (#' . (int) $row['image_id'] . ')',
+				'CHECKBOX_LABEL'	=> utf8_htmlspecialchars(htmlspecialchars_decode($row['image_name'], ENT_QUOTES)) . ' (#' . (int) $row['image_id'] . ')',
 				'U_VIEW_ALBUM'		=> $phpbb_gallery_url->show_album($row['image_album_id']),
 				'U_IMAGE'			=> $phpbb_gallery_url->show_image($row['image_id']),
 			));

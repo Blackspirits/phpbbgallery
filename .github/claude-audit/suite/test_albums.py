@@ -770,6 +770,7 @@ class AlbumTests(unittest.TestCase):
             personal = f.album('admin', left=3, right=4)
             f.sql('UPDATE g_gallery_albums SET album_user_id=2 WHERE album_id=?', personal)
             f.role(album)
+            f.role(system=-2)
             f.sql('UPDATE g_gallery_roles SET m_move=1,m_edit=1')
             f.sql("""INSERT OR REPLACE INTO g_gallery_users(user_id,user_permissions,user_images,personal_album_id)
                      VALUES(2,'',1,?)""", personal)
@@ -798,7 +799,22 @@ class AlbumTests(unittest.TestCase):
                     self.assertEqual(f.value("SELECT COUNT(*) FROM g_gallery_log WHERE log_action='move'"), 0)
                     self.assertEqual(f.value('SELECT report_album_id FROM g_gallery_reports'), album)
                     self.assertEqual(path.read_bytes(), original)
+            # The MCP disables the source in both pickers. A valid destination
+            # can still become the current album before the moderator confirms.
+            single = f'app.php/gallery/moderate/image/{key}/move'
+            overview = f'app.php/gallery/moderate/album/{album}/overview'
+            selection = {'select_action': 'move', 'action[]': key}
+            for picker in (f.visit(single), f.visit(overview, selection)):
+                self.assertEqual(picker.xpath('//select[@name="moving_target"]/option[@disabled]/@value'),
+                                 [str(album)])
+            same = f.visit(overview, dict(selection, moving_target=album))
+            self.assertIn('No images were moved.', same.text_content())
+            pending = f.visit(single, {'moving_target': personal})
+            self.assertTrue(pending.xpath('//input[@name="confirm"]'))
             move()
+            stale = confirm(f, pending)
+            self.assertIn('No images were moved.', stale.text_content())
+            self.assertEqual(path.read_bytes(), original)
             self.assertEqual(f.sql('SELECT image_album_id,image_name FROM g_gallery_images').fetchone(),
                              (personal, 'Changed'))
             self.assertEqual(f.value('SELECT report_album_id FROM g_gallery_reports'), personal)

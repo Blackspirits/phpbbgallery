@@ -431,11 +431,13 @@ $images = array(
                 self.counts(0)
                 variant.unlink()
 
-        # Once the administrator leaves only the BOM variant, use its exact path.
+        # Once each legacy label is unique, consume the exact paths, including a final space.
         renamed = plain.rename(f.inbox / 'o\ufeffld0.jpg')
+        spaced = (f.inbox / names[1]).rename(f.inbox / (names[1] + ' '))
         second = redirect(f.visit(link))
         self.assertIsNotNone(second)
         self.assertFalse(renamed.exists())
+        self.assertFalse(spaced.exists())
         self.counts(10)
         f.visit(second)
         self.counts(11)
