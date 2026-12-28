@@ -329,13 +329,15 @@ class moderate
 				{
 					foreach ($image_groups as $source_album_id => $delete_array)
 					{
-						if (!$this->moderate->delete_images($delete_array, array(), $source_album_id, $removed, true))
-						{
-							trigger_error('NO_WRITE_ACCESS');
-						}
+						$success = $this->moderate->delete_images($delete_array, array(), $source_album_id, $removed, true);
+						// Committed removals still need a log if deleting the files failed afterwards.
 						foreach ($removed as $name)
 						{
 							$this->gallery_log->add_log('moderator', 'disapprove', $source_album_id, 0, array('LOG_GALLERY_DISAPPROVED', $name));
+						}
+						if (!$success)
+						{
+							trigger_error('NO_WRITE_ACCESS');
 						}
 						$count += count($removed);
 					}

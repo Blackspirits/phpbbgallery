@@ -94,6 +94,12 @@
 			$('#outputTarget').removeClass('hidden');
 		});
 		$('#covverall').bind('fileuploaddone', function (e, data) {
+			// phpBB sends an AJAX notice instead of a file list when a quota is reached.
+			if (data.result && !data.result.files && typeof data.result.MESSAGE_TEXT === 'string') {
+				var notice = data.result.MESSAGE_TEXT.replace(/<br\s*\/?>/gi, ' ').replace(/<\/?strong>/gi, '');
+				// The download template expects HTML. Keep the notice itself plain text.
+				data.result.files = [{error: $('<div>').text(notice).html()}];
+			}
 			// A ZIP has one upload row but can return several photos and errors.
 			// The upload widget replaces one context element per result, in order.
 			var files = data.result && data.result.files;

@@ -1,5 +1,6 @@
 """Regression cases for album maintenance and contests on a disposable phpBB board."""
 from concurrent.futures import ThreadPoolExecutor
+import os
 from pathlib import Path
 import socket
 import tempfile
@@ -109,9 +110,14 @@ class AlbumTests(unittest.TestCase):
             for key in expected:
                 f.config(key, 123)
             f.login(acp=True)
+            offset = f.logs.tell()
             form = f.acp('core', 'overview').get_element_by_id('action_personals_form')
-            confirm(f, f.submit(form, action_personals='Run'))
+            confirmation = f.submit(form, action_personals='Run')
+            result = confirm(f, confirmation)
             self.assertEqual(f.status, 200)
+            log = os.pread(f.logs.fileno(), f.logs.tell() - offset, offset).decode(errors='replace')
+            for text in (confirmation.text_content(), result.text_content(), log):
+                self.assertNotRegex(text, r'(?i)phpbb debug|\b(?:warning|notice|fatal error|deprecated)\b')
             self.assertEqual({key: setting(f, key) for key in expected}, expected)
 
     def test_invalid_dates_are_returned_for_correction(self):
@@ -651,6 +657,37 @@ class AlbumTests(unittest.TestCase):
             self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images WHERE image_id=?', second), 1)
             self.assertEqual(f.value('SELECT album_images FROM g_gallery_albums'), 1)
             self.assertEqual(int(setting(f, 'num_images')), 1)
+
+    def test_disapproval_logs_committed_removal_even_when_unlink_fails(self):
+        with fresh(self.template) as f:
+            album = f.album()
+            f.role(album)
+            f.sql('UPDATE g_gallery_roles SET m_status=1')
+            photo, path = f.photo(album, 'Pending', status=0)
+            # Simulate the disk refusing unlink after the preflight and database commit.
+            service = f.board / 'ext/phpbbgallery/core/file/file.php'
+            source = service.read_text()
+            marker = 'namespace phpbbgallery\\core\\file;'
+            self.assertEqual(source.count(marker), 1)
+            service.write_text(source.replace(marker, marker + """
+                function unlink($path) {
+                    if (basename($path) === '%s') {
+                        return false;
+                    }
+                    return \\unlink($path);
+                }
+            """ % path.name))
+            f.login()
+            route = f'app.php/gallery/moderate/album/{album}/approve'
+            selection = {f'approval[{album}][]': photo, 'action[disapprove]': '1'}
+            error = confirm(f, f.visit(route, selection))
+            self.assertIn('no write access', error.text_content())
+            self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 0)
+            self.assertTrue(path.is_file())
+            logs = f.sql("SELECT album, description FROM g_gallery_log WHERE log_action='disapprove'").fetchall()
+            self.assertEqual(len(logs), 1)
+            self.assertEqual(logs[0][0], album)
+            self.assertIn(path.name, logs[0][1])
 
     def test_denied_or_outdated_disapproval_keeps_the_photo_and_log_intact(self):
         with fresh(self.template) as f:

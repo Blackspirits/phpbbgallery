@@ -483,6 +483,10 @@ class GalleryTests(unittest.TestCase):
         response = f.post_upload(form, [('open.jpg', jpeg())], quick=True)
         self.assertTrue(json.load(response)['files'][0].get('url'))
         self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images WHERE image_status=1'), 1)
+        self.assertEqual(f.upload(album, 'regular.jpg', jpeg()), (200, None))
+        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images WHERE image_status=1 AND image_contest=1'), 2)
+        self.assertEqual(f.value('SELECT album_images FROM g_gallery_albums WHERE album_id=?', album), 2)
+        self.assertEqual(f.value('SELECT user_images FROM g_gallery_users WHERE user_id=2'), 2)
 
     def test_accessible_subscription_pages(self):
         f, album = self.forum()

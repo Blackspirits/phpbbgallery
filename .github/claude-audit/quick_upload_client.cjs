@@ -38,6 +38,20 @@ async function run(phpbb, gallery) {
         assert.equal(await rows.locator('.preview img').count(), 4);
         assert.deepEqual(await rows.locator('.name a').evaluateAll(links => links.map(a => a.hash)), ['#A', '#B', '#C', '#D']);
         console.log('Quick upload rendered four linked photos and one error in the original ZIP order.');
+        // phpBB sends an AJAX notice when the last free slot was taken after opening the form.
+        await page.evaluate(() => {
+            const widget = $('#covverall').fileupload('instance');
+            for (const message of ['Album quota reached.<br />Please contact the administrator.',
+                                   'No more than <strong>1</strong> image.']) {
+                const context = $('<div>').appendTo('.containuploads');
+                widget._trigger('done', null, {context, result: {MESSAGE_TEXT: message, S_USER_NOTICE: true}});
+            }
+        });
+        await rows.nth(6).waitFor({timeout: 3000});
+        assert.equal(await rows.nth(5).locator('.error').textContent(), 'Album quota reached. Please contact the administrator.');
+        assert.equal(await rows.nth(6).locator('.error').textContent(), 'No more than 1 image.');
+        assert.equal(await rows.locator('.name a').count(), 4);
+        console.log('Album and member quota notices displayed.');
     } finally {
         await browser.close();
     }
