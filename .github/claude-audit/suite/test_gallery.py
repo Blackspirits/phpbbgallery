@@ -704,3 +704,37 @@ class GalleryTests(unittest.TestCase):
                 else:
                     self.assertFalse(page.xpath('//*[@id="exif_data_fieldset"]'))
                 self.assertEqual(f.value('SELECT image_exif_data FROM g_gallery_images'), value)
+
+    def test_change_author_preserves_dbal_error_mode(self):
+        f, album = self.forum()
+        f.sql('UPDATE g_gallery_roles SET m_edit=1')
+        f.sql("INSERT OR REPLACE INTO g_gallery_users(user_id,user_permissions,user_images) VALUES(2,'',1)")
+        author = f.value('SELECT username FROM g_users WHERE user_id=3')
+        photo, path = f.photo(album, 'Original')
+        original = path.read_bytes()
+        f.login()
+        form = f.visit(f'app.php/gallery/image/{photo}/edit').get_element_by_id('postform')
+        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_users WHERE user_id=3'), 0)
+
+        # A listener can enable DBAL error returns before the new author's
+        # first credit. Observe the actual driver after the HTTP edit.
+        entry = f.board / 'app.php'
+        source = entry.read_text()
+        hook = "$user->setup('app');"
+        self.assertEqual(source.count(hook), 1)
+        entry.write_text(source.replace(hook, hook + """
+            $driver = $phpbb_container->get('dbal.conn.driver');
+            $phpbb_container->get('dispatcher')->addListener('phpbbgallery.core.image_edit', function () use ($driver) {
+                $driver->sql_return_on_error(true);
+                register_shutdown_function(function () use ($driver) {
+                    file_put_contents(__DIR__ . '/mode.json', json_encode($driver->return_on_error));
+                });
+            });
+        """))
+        f.submit(form, **{'image_name[0]': 'New', 'change_author': author, 'submit': 'Submit'})
+        self.assertEqual(f.status, 200)
+        self.assertEqual(f.value('SELECT image_user_id FROM g_gallery_images WHERE image_id=?', photo), 3)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(f.sql('SELECT user_id,user_images FROM g_gallery_users WHERE user_id IN (2,3) '
+                               'ORDER BY user_id').fetchall(), [(2, 0), (3, 1)])
+        self.assertIs(json.loads((f.board / 'mode.json').read_text()), True)
