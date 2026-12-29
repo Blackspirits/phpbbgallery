@@ -538,6 +538,7 @@ class AlbumTests(unittest.TestCase):
                     $user->data['user_id'] = 2;
                     if ($argv[3] !== 'no') { $db->sql_transaction('begin'); }
                     $phpbb_container->get('phpbbgallery.core.image')->lock_images(array((int) $argv[1]), (int) $argv[2]);
+                    if ($phpbb_container->get('dbal.conn.driver')->return_on_error) { exit('unexpected error mode'); }
                     if ($argv[3] === 'failure' && $db->get_transaction()) { exit('unexpected transaction'); }
                     if ($argv[3] === 'yes') {
                         if (!$db->get_transaction()) { exit('unexpected commit'); }
@@ -1021,6 +1022,26 @@ class AlbumTests(unittest.TestCase):
             # counter write must still return an error to the moderator.
             f.sql("""CREATE TRIGGER reject_config BEFORE UPDATE OF config_value ON g_config
                      WHEN OLD.config_name='phpbb_gallery_num_images' BEGIN SELECT RAISE(FAIL,'denied counter'); END""")
+            # A caller that owns the transaction must retain its DBAL error
+            # mode after the author INSERT, including on the next failed write.
+            with self.subTest(action='outer transaction'):
+                result = php(f.board, '-r', """
+                    define('IN_PHPBB', true);
+                    $phpbb_root_path = './';
+                    $phpEx = 'php';
+                    require 'common.php';
+                    $user->data['user_id'] = 2;
+                    $db->sql_return_on_error(true);
+                    $db->sql_transaction('begin');
+                    $image = $phpbb_container->get('phpbbgallery.core.image');
+                    $changed = $image->lock_images(array((int) $argv[1]), (int) $argv[2]);
+                    echo json_encode(array($changed, $db->get_transaction(),
+                        $phpbb_container->get('dbal.conn.driver')->return_on_error));
+                """, str(photo), str(album))
+                self.assertEqual(result.stdout.strip(), '[null,false,true]')
+                self.assertEqual(f.value('SELECT image_status FROM g_gallery_images'), 0)
+                self.assertIsNone(f.sql(credits).fetchone())
+                self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_log'), 0)
             failure = confirm(f, f.visit(link + 'approve'))
             f.sql('DROP TRIGGER reject_config')
             with self.subTest(action='counter error'):

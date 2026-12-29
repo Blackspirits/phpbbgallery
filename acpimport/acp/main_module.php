@@ -623,7 +623,7 @@ class main_module
 			{
 				$image_user = clone $phpbb_container->get('phpbbgallery.core.user');
 				$image_user->set_user_id($batch['user_id']);
-				if (!$image_user->update_images(count($prepared), true) || !$db->get_transaction())
+				if (!$image_user->update_images(count($prepared)) || !$db->get_transaction())
 				{
 					return false;
 				}

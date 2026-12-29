@@ -314,12 +314,15 @@ class PublicationTest(unittest.TestCase):
         f.sql("""CREATE TRIGGER refused BEFORE UPDATE OF image_status ON g_gallery_images
                  WHEN OLD.image_name='broken' BEGIN SELECT RAISE(ABORT, 'fixture'); END""")
 
-        def upload(parts):
+        def make_zip(parts):
             data = io.BytesIO()
             with zipfile.ZipFile(data, 'w') as archive:
                 for name, content in parts:
                     archive.writestr(name, content)
-            _, rows = f.upload(self.album, 'images.zip', data.getvalue(), quick=True)
+            return data.getvalue()
+
+        def upload(parts):
+            _, rows = f.upload(self.album, 'images.zip', make_zip(parts), quick=True)
             self.assertFalse(f.value('SELECT COUNT(*) FROM g_gallery_images WHERE image_status=3'))
             return rows
 
@@ -350,6 +353,22 @@ class PublicationTest(unittest.TestCase):
         self.assertIn('one.jpg', rows[0]['error'])
         self.assertIn('two.jpg', rows[0]['error'])
         self.check_totals(5)
+
+        # The two-step form must reserve the same first entry as quick upload.
+        self.quota(6, 10)
+        parts = [('zebra.jpg', jpeg((411, 300))), ('middle.jpg', jpeg()), ('ant.jpg', jpeg((433, 300)))]
+        form = f.visit(self.path).get_element_by_id('postform')
+        response = f.post_upload(form, [('regular.zip', make_zip(parts))])
+        page = html.fromstring(response.read(), base_url=response.geturl())
+        self.assertIn('allowed to upload', page.text_content())
+        edit = page.get_element_by_id('postform')
+        self.assertEqual(edit.fields.get('image_name[0]'), 'zebra')
+        self.assertNotIn('image_name[1]', edit.fields)
+        (image_id, filename), = f.sql('SELECT image_id,image_filename FROM g_gallery_images WHERE image_status=3')
+        self.assertEqual((f.source / filename).read_bytes(), parts[0][1])
+        f.submit(edit, submit='Submit')
+        self.assertEqual(f.value('SELECT image_name FROM g_gallery_images WHERE image_id=?', image_id), 'zebra')
+        self.check_totals(6)
 
     def test_rejected_quick_update_leaves_no_pending_copy(self):
         f = self.f

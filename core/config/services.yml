@@ -144,7 +144,7 @@ services:
     phpbbgallery.core.user:
         class: phpbbgallery\core\user
         arguments:
-            - '@dbal.conn'
+            - '@dbal.conn.driver'
             - '@dispatcher'
             - '@user'
             - '@profilefields.manager'

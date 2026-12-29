@@ -390,10 +390,8 @@ class upload
 	 */
 	public function read_zip_folder($current_dir)
 	{
-		// For quick uploads, allocate the remaining slots in archive order.
-		// The extracted file names were recorded in ZIP order, unlike readdir().
-		$files = ($this->request->is_ajax() && $this->zip_entries) ?
-			array_keys($this->zip_entries) : scandir($current_dir, SCANDIR_SORT_NONE);
+		// Both upload forms reserve slots in ZIP order, independent of directory iteration.
+		$files = $this->zip_entries ? array_keys($this->zip_entries) : scandir($current_dir, SCANDIR_SORT_NONE);
 		foreach ($files as $file)
 		{
 			if ($file == '.' || $file == '..')

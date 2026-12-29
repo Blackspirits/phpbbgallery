@@ -249,6 +249,7 @@ class CleanupTest(unittest.TestCase):
         self.assertTrue(result.xpath('//*[contains(@class,"errorbox")]'))
         self.assertTrue(path.is_file())
         self.assertFalse((f.inbox / path.name).exists())
+        self.assertEqual(self.admin_logs('clean_deletefiles'), [])
 
     def test_unavailable_import_does_not_turn_move_into_delete(self):
         f = self.f

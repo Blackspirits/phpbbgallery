@@ -531,9 +531,8 @@ class image
 	* @param	array	$image_id_ary	array with the image_ids which changed their status
 	* @param	bool	$add			are we adding or removing the images
 	* @param	bool	$readd			Count pending images instead of visible images.
-	* @param	bool	$return_on_error	The caller has enabled DBAL error returns.
 	*/
-	public function handle_counter($image_id_ary, $add, $readd = false, $return_on_error = false)
+	public function handle_counter($image_id_ary, $add, $readd = false)
 	{
 		if (empty($image_id_ary))
 		{
@@ -553,11 +552,11 @@ class image
 		$counts = $this->db->sql_fetchrowset($result);
 		$this->db->sql_freeresult($result);
 
-		$this->apply_counts($counts, $add, $return_on_error);
+		$this->apply_counts($counts, $add);
 	}
 
 	/** Apply per-author totals in stable order for both status changes and deletions. */
-	private function apply_counts($counts, $add, $return_on_error = false)
+	private function apply_counts($counts, $add)
 	{
 		$transaction = $this->db->get_transaction();
 		$num_images = $num_comments = 0;
@@ -575,7 +574,7 @@ class image
 			}
 			if ($add || $member->entry_exists !== false)
 			{
-				$member->update_images($add ? (int) $row['images'] : -(int) $row['images'], $return_on_error);
+				$member->update_images($add ? (int) $row['images'] : -(int) $row['images']);
 				// phpBB automatically rolls back the transaction on an insert error.
 				if ($transaction && !$this->db->get_transaction())
 				{
@@ -677,7 +676,7 @@ class image
 
 		// If the disk also refused recovery, return to a draft without sending
 		// approval notifications or leaving an inaccessible photo credited.
-		$this->handle_counter(array($image_id), false, false, true);
+		$this->handle_counter(array($image_id), false);
 		$sql = 'UPDATE ' . $this->table_images . '
 			SET image_status = ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN . '
 			WHERE image_id = ' . (int) $image_id . '
@@ -746,7 +745,7 @@ class image
 		{
 			return false;
 		}
-		$this->handle_counter(array($image_id), true, false, true);
+		$this->handle_counter(array($image_id), true);
 		return $this->db->get_transaction();
 	}
 
@@ -842,7 +841,7 @@ class image
 
 			// Count the new status under the same transaction. Approved and locked
 			// photos are both visible, so switching between them costs no credits.
-			$this->handle_counter($counted, $status !== $pending, $status === $pending, $own_transaction);
+			$this->handle_counter($counted, $status !== $pending, $status === $pending);
 			if (!$this->db->get_transaction() || ($own_transaction && !$this->db->sql_transaction('commit')))
 			{
 				return null;
