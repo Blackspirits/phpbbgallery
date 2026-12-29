@@ -1,5 +1,6 @@
 """Regression cases for album maintenance and contests on a disposable phpBB board."""
 from concurrent.futures import ThreadPoolExecutor
+import json
 import os
 from pathlib import Path
 import socket
@@ -1114,3 +1115,69 @@ class AlbumTests(unittest.TestCase):
             self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 0)
             self.assertEqual(list(f.sql("SELECT album FROM g_gallery_log WHERE log_action='disapprove' ORDER BY album")),
                              [(first,), (second,)])
+
+    def test_moderation_preserves_the_callers_dbal_error_mode(self):
+        with fresh(self.template) as f:
+            source = f.album('Source')
+            target = f.album('Target', left=3, right=4)
+
+            def exercise(action, mode, nested, reject):
+                name = f'{action}-{mode}-{nested}-{reject}'
+                photo, path = f.photo(source, name)
+                if reject:
+                    write = {'move': 'UPDATE OF image_album_id', 'lock': 'UPDATE OF image_status',
+                             'delete': 'DELETE'}[action]
+                    f.sql(f"""CREATE TRIGGER reject_{photo} BEFORE {write} ON g_gallery_images
+                              WHEN OLD.image_id={photo} BEGIN SELECT RAISE(FAIL,'denied write'); END""")
+                result = php(f.board, '-r', """
+                    define('IN_PHPBB', true);
+                    $phpbb_root_path = './';
+                    $phpEx = 'php';
+                    require 'common.php';
+                    $user->data['user_id'] = 2;
+                    $image = $phpbb_container->get('phpbbgallery.core.image');
+                    $driver = $phpbb_container->get('dbal.conn.driver');
+                    $db->sql_return_on_error((bool) $argv[5]);
+                    if ($argv[6]) { $db->sql_transaction('begin'); }
+                    $ids = [(int) $argv[1]];
+                    $album = (int) $argv[2];
+                    switch ($argv[4]) {
+                        case 'move':
+                            $ok = $image->move_image($ids, (int) $argv[3], $album);
+                            break;
+                        case 'lock':
+                            $ok = $image->lock_images($ids, $album) === 1;
+                            break;
+                        case 'delete':
+                            $ok = $phpbb_container->get('phpbbgallery.core.moderate')->delete_images($ids, [], $album);
+                            break;
+                        case 'defer':
+                            $ok = $image->delete_images($ids, [], false, true);
+                            break;
+                    }
+                    echo json_encode([$ok, $driver->return_on_error, $db->get_transaction()]);
+                    if ($db->get_transaction()) { $db->sql_transaction('rollback'); }
+                """, str(photo), str(source), str(target), action, str(int(mode)), str(int(nested)))
+                # DBAL rolls back a failed statement. A nested moderator cannot
+                # unlink files, but an album deletion may defer them to commit.
+                success = not reject and not (nested and action == 'delete')
+                self.assertTrue(result.stdout.startswith('['), result.stdout[-900:])
+                self.assertEqual(json.loads(result.stdout), [success, mode, nested and not reject])
+                committed = success and not nested
+                self.assertEqual(path.is_file(), not (committed and action == 'delete'))
+                row = f.sql('SELECT image_album_id,image_status FROM g_gallery_images WHERE image_id=?', photo).fetchone()
+                expected = {'move': (target, 1), 'lock': (source, 2), 'delete': None}
+                self.assertEqual(row, expected[action] if committed else (source, 1))
+                if action == 'move':
+                    logs = f.sql("SELECT description FROM g_gallery_log WHERE log_action='move' AND image=?", photo)
+                    self.assertEqual([json.loads(r[0]) for r in logs],
+                                     [['LOG_GALLERY_MOVED', name, 'Target']] if committed else [])
+
+            for action in ('move', 'lock', 'delete', 'defer'):
+                for mode in (False, True):
+                    for nested in ([True] if action == 'defer' else [False, True]):
+                        with self.subTest(action=action, mode=mode, nested=nested):
+                            exercise(action, mode, nested, False)
+                        if not nested or action == 'move':
+                            with self.subTest(action=action, mode=mode, nested=nested, reject=True):
+                                exercise(action, mode, nested, True)

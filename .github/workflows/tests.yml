@@ -30,7 +30,7 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                php: ['7.2', '7.3', '8.3']
+                php: ['7.2', '7.3', '8.3', '8.4']
         steps:
             - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
               with:
@@ -67,6 +67,11 @@ jobs:
             - name: Verify the distribution ZIP and the EXIF template
               run: |
                   git archive --format=zip --output="$RUNNER_TEMP/gallery.zip" HEAD
+                  # Check all spellings even when this commit has no backup files.
+                  for suffix in {b,B}{k,K}{p,P}; do
+                      path="exif/styles/prosilver/template/event/photo.html.$suffix"
+                      test "$(git check-attr --cached export-ignore -- "$path")" = "$path: export-ignore: set"
+                  done
                   python3 - "$RUNNER_TEMP/gallery.zip" <<'PY'
                   from pathlib import Path
                   import sys

@@ -358,7 +358,10 @@ class main_module
 						));
 					}
 					$db->sql_freeresult($result);
-					$phpbb_ext_gallery_core_album->resync_personals();
+					if (!$phpbb_ext_gallery_core_album->resync_personals())
+					{
+						trigger_error($this->language->lang('SQL_ERROR_OCCURRED', '', '') . adm_back_link($this->u_action), E_USER_WARNING);
+					}
 
 					trigger_error($this->language->lang('RESYNCED_PERSONALS') . adm_back_link($this->u_action));
 				break;

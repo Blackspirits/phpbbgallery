@@ -392,7 +392,7 @@ class file
 	 * Its recovery callback rechecks ownership under the album lock after COMMIT.
 	 * @return int|false File size if rotated, zero if unchanged, false on failure.
 	 */
-	public function save_image($db, $table, $image_id, $filename, $changes, &$error, $rotate, $pending, callable $publish = null, callable $recover = null)
+	public function save_image($db, $table, $image_id, $filename, $changes, &$error, $rotate, $pending, ?callable $publish = null, ?callable $recover = null)
 	{
 		$error = 'SQL_ERROR_OCCURRED';
 		if ($db->get_transaction())

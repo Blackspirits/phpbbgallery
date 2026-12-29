@@ -315,3 +315,88 @@ class ReviewFollowupTest(unittest.TestCase):
                     label, = page.xpath('//span[@class="sr-only" and text()="Uploaded on:"]')
                     self.assertTrue(label.tail.strip())
                     self.assertEqual(label.getprevious().get('aria-hidden'), 'true')
+
+    def fail_personal_resync(self, f, confirmation, step):
+        # Force a real DBAL error and rollback, not an empty result set.
+        driver = f.board / 'phpbb/db/driver/sqlite3.php'
+        source = driver.read_text()
+        marker = '$this->last_query_text = $query;'
+        self.assertEqual(source.count(marker), 1)
+        match = {
+            'count': "strpos($query, 'SELECT COUNT(*) AS num_pegas') === 0",
+            'owner': "strpos($query, 'SELECT a.album_id, u.user_id, u.username, u.user_colour') === 0",
+            'write': "strpos($query, 'UPDATE g_config') === 0 && strpos($query, 'phpbb_gallery_newest_pega_user_id') !== false",
+        }[step]
+        failure = f.board / 'recount-error'
+        failure.unlink(missing_ok=True)
+        driver.write_text(source.replace(marker, """
+            if (""" + match + """) {
+                file_put_contents(dirname(__DIR__, 3) . '/recount-error', (int) $this->get_transaction());
+                $query = 'SELECT * FROM missing_gallery_table';
+            }
+        """ + marker))
+        try:
+            result = confirm(f, confirmation)
+        finally:
+            driver.write_text(source)
+        self.assertEqual(failure.read_text(), '1')
+        self.assertEqual(f.status, 200)
+        return result.text_content()
+
+    def personal_stats(self, f):
+        return f.sql("""SELECT config_name, config_value FROM g_config
+                        WHERE config_name LIKE 'phpbb_gallery_%pega%' ORDER BY config_name""").fetchall()
+
+    def test_ucp_recount_error_rolls_back_without_writing_stale_totals(self):
+        with fresh(self.template) as f:
+            previous = f.album('Previous')
+            f.sql('UPDATE g_gallery_albums SET album_user_id=3 WHERE album_id=?', previous)
+            page, album, _, _, first, second = self.personal_tree(f)
+            f.config('num_pegas', 2)
+            link = page.xpath(f'//a[contains(@href,"action=delete") and contains(@href,"album_id={album}")]/@href')[0]
+
+            def snapshot():
+                return (self.personal_stats(f), first.read_bytes(), second.read_bytes(),
+                        f.sql('SELECT album_id FROM g_gallery_albums ORDER BY album_id').fetchall(),
+                        f.sql('SELECT personal_album_id,user_images FROM g_gallery_users WHERE user_id=2').fetchone(),
+                        f.value('SELECT pf_gallery_palbum FROM g_profile_fields_data WHERE user_id=2'),
+                        f.value('SELECT COUNT(*) FROM g_gallery_images'))
+
+            before = snapshot()
+            for step in ('count', 'owner', 'write'):
+                with self.subTest(step=step):
+                    text = self.fail_personal_resync(f, f.visit(link), step)
+                    self.assertEqual(snapshot(), before)
+                    self.assertIn('SQL error', text)
+            self.assertIn('Albums successful deleted', confirm(f, f.visit(link)).text_content())
+            self.assertFalse(first.exists() or second.exists())
+            settings = dict(self.personal_stats(f))
+            self.assertEqual(settings['phpbb_gallery_num_pegas'], '1')
+            self.assertEqual(settings['phpbb_gallery_newest_pega_album_id'], str(previous))
+
+    def test_acp_recount_errors_do_not_report_success_or_remove_albums(self):
+        with fresh(self.template) as f:
+            album = f.album('Personal')
+            f.sql('UPDATE g_gallery_albums SET album_user_id=2 WHERE album_id=?', album)
+            f.config('num_pegas', 1)
+            f.config('newest_pega_album_id', album)
+            f.login(acp=True)
+            before = self.personal_stats(f)
+            form = f.acp('core', 'overview').get_element_by_id('action_personals_form')
+            text = self.fail_personal_resync(f, f.submit(form, action_personals='Run'), 'owner')
+            self.assertIn('SQL error', text)
+            self.assertNotIn('Resynchronised personal albums', text)
+            self.assertEqual(self.personal_stats(f), before)
+
+            def delete():
+                form = f.acp('acpcleanup', 'cleanup').get_element_by_id('acp_gallery')
+                return f.submit(form, delete='Delete', **{'personal_bad[]': [2]})
+
+            text = self.fail_personal_resync(f, delete(), 'count')
+            self.assertIn('SQL error', text)
+            self.assertNotIn('Personal albums from selected users deleted', text)
+            self.assertEqual(self.personal_stats(f), before)
+            self.assertEqual(f.value('SELECT album_id FROM g_gallery_albums'), album)
+            self.assertEqual(f.value("SELECT COUNT(*) FROM g_gallery_log WHERE log_action='clean_personals'"), 0)
+            self.assertIn('Personal albums from selected users deleted', confirm(f, delete()).text_content())
+            self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_albums'), 0)

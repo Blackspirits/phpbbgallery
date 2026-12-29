@@ -288,16 +288,28 @@ class upload
 		// Remove zip from allowed extensions
 		$this->file_upload->set_allowed_extensions($this->get_allowed_types(false, true));
 
-		$this->read_zip_folder($tmp_dir);
+		$read = $this->read_zip_folder($tmp_dir);
 
-		// Read zip from allowed extensions
+		// Restore ZIP support for later files in the same request.
 		$this->file_upload->set_allowed_extensions($this->get_allowed_types());
+
+		if (!$read)
+		{
+			$this->zip_read_error($uploadname);
+			return false;
+		}
 
 		// An archive containing no supported photos must not look like a missing file input.
 		if ($uploaded === $this->uploaded_files && $error_count === count($this->errors))
 		{
 			$this->new_error($this->language->lang('UPLOAD_ERROR', $uploadname, $this->language->lang('NO_IMAGES_FOUND')));
 		}
+	}
+
+	private function zip_read_error($name)
+	{
+		$message = $this->language->lang('GENERAL_UPLOAD_ERROR', $this->gallery_url->path('import_noroot'));
+		$this->new_error($this->language->lang('UPLOAD_ERROR', $name, $message));
 	}
 
 	/**
@@ -316,21 +328,21 @@ class upload
 
 		if (!class_exists('ZipArchive'))
 		{
-			$this->new_error($this->language->lang('UPLOAD_ERROR', $uploadname, $this->language->lang('GENERAL_UPLOAD_ERROR', $this->gallery_url->path('import_noroot'))));
+			$this->zip_read_error($uploadname);
 			return false;
 		}
 
 		$zip = new \ZipArchive();
 		if ($zip->open($archive) !== true)
 		{
-			$this->new_error($this->language->lang('UPLOAD_ERROR', $uploadname, $this->language->lang('GENERAL_UPLOAD_ERROR', $this->gallery_url->path('import_noroot'))));
+			$this->zip_read_error($uploadname);
 			return false;
 		}
 
 		if (!is_dir($tmp_dir) && !@mkdir($tmp_dir, 0755, true))
 		{
 			$zip->close();
-			$this->new_error($this->language->lang('UPLOAD_ERROR', $uploadname, $this->language->lang('GENERAL_UPLOAD_ERROR', $this->gallery_url->path('import_noroot'))));
+			$this->zip_read_error($uploadname);
 			return false;
 		}
 
@@ -387,31 +399,46 @@ class upload
 	 * Read a folder from the zip, "upload" the images and remove the rest.
 	 *
 	 * @param $current_dir
+	 * @return bool False when the extracted directory is unavailable.
 	 */
 	public function read_zip_folder($current_dir)
 	{
 		// Both upload forms reserve slots in ZIP order, independent of directory iteration.
-		$files = $this->zip_entries ? array_keys($this->zip_entries) : scandir($current_dir, SCANDIR_SORT_NONE);
+		$files = $this->zip_entries ? array_keys($this->zip_entries) : @scandir($current_dir, SCANDIR_SORT_NONE);
+		if ($files === false || !is_dir($current_dir))
+		{
+			return false;
+		}
 		foreach ($files as $file)
 		{
 			if ($file == '.' || $file == '..')
 			{
 				continue;
 			}
-			if (is_dir($current_dir . $file))
+			if (!$this->zip_entries && is_dir($current_dir . $file))
 			{
-				$this->read_zip_folder($current_dir . $file . '/');
+				if (!$this->read_zip_folder($current_dir . $file . '/'))
+				{
+					return false;
+				}
 			}
 			else if (in_array(utf8_substr(strtolower($file), utf8_strrpos($file, '.') + 1), self::get_allowed_types(false, true)))
 			{
 				$this->position = $this->zip_entries[$file]['position'] ?? ++$this->next_position;
 				if (!$this->file_limit || ($this->uploaded_files < $this->file_limit))
 				{
+					$name = utf8_htmlspecialchars($this->zip_entries[$file]['name'] ?? $file);
+					$size = @filesize($current_dir . $file);
+					if ($size === false || !is_file($current_dir . $file))
+					{
+						// A lost entry must not prevent the remaining photos from being processed.
+						$this->zip_read_error($name);
+						continue;
+					}
 					$file_info = array(
 						'type'	=> $this->tools->mimetype_by_filename($file),
-						'size'	=> filesize($current_dir . $file),
-						// Escaped like the name of a file sent through the upload form.
-						'realname' => utf8_htmlspecialchars($this->zip_entries[$file]['name'] ?? $file),
+						'size'	=> $size,
+						'realname' => $name,
 					);
 					$this->file = $this->file_upload->handle_upload('files.types.local', $current_dir . $file, $file_info);
 					if ($this->file->error)
@@ -441,6 +468,7 @@ class upload
 			}
 		}
 		@rmdir($current_dir);
+		return true;
 	}
 
 	/**
@@ -456,7 +484,8 @@ class upload
 		$this->file_count = (int) $this->array_id2row[$image_id];
 		// A publication error belongs to the entry that produced the draft.
 		$this->position = $this->image_positions[$image_id] ?? 0;
-		// In the second HTTP request only loaded_files reflects the pending batch.
+		// If the quota shrank between steps, keep the whole batch for retry instead
+		// of publishing a subset. Only loaded_files counts drafts in the second request.
 		if (max($this->uploaded_files, $this->loaded_files) > $this->file_limit)
 		{
 			$this->new_error($this->language->lang('UPLOAD_ERROR', $this->image_data[$image_id]['image_name'], $this->language->lang('QUOTA_REACHED')));

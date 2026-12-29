@@ -535,9 +535,13 @@ class cleanup
 			$sql = 'DELETE FROM ' . $this->albums_table . '
 				WHERE ' . $this->db->sql_in_set('album_id', $delete_albums);
 			if (!$this->db->sql_transaction('begin') || !$this->db->sql_query($sql) ||
-				$this->db->sql_affectedrows() != count($delete_albums) || !$this->db->sql_transaction('commit'))
+				$this->db->sql_affectedrows() != count($delete_albums))
 			{
 				return array('CLEAN_ENTRIES_FAILED');
+			}
+			if (!$this->album->resync_personals() || !$this->db->sql_transaction('commit'))
+			{
+				return array('SQL_ERROR_OCCURRED');
 			}
 		}
 		finally
@@ -559,7 +563,6 @@ class cleanup
 			SET pf_gallery_palbum = ''
 			WHERE " . $this->db->sql_in_set('user_id', $delete_pegas);
 		$this->db->sql_query($sql);
-		$this->album->resync_personals();
 
 		$return = array();
 		if (array_intersect($obsolete_pegas, $delete_pegas))

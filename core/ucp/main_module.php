@@ -745,19 +745,23 @@ class main_module
 			$deleted_albums = array();
 			$parent_id = 0;
 			$update_profile = function ($ids, $parent) use (&$deleted_albums, &$parent_id, $phpbb_ext_gallery_user,
-				$phpbb_ext_gallery_core_album, $phpbb_container, $user)
+				$phpbb_ext_gallery_core_album, $phpbb_container, $user, $db)
 			{
 				$deleted_albums = $ids;
 				$parent_id = $parent;
 				if (in_array($phpbb_ext_gallery_user->get_data('personal_album_id'), $ids))
 				{
-					$phpbb_ext_gallery_user->update_data(array('personal_album_id' => 0));
+					if (!$phpbb_ext_gallery_user->update_data(array('personal_album_id' => 0)) || !$db->get_transaction())
+					{
+						return false;
+					}
 					$phpbb_container->get('profilefields.manager')->update_profile_field_data((int) $user->data['user_id'], array(
 						// An empty value hides the profile link to the deleted gallery.
 						'pf_gallery_palbum' => '',
 					));
-					$phpbb_ext_gallery_core_album->resync_personals();
+					return $db->get_transaction() && $phpbb_ext_gallery_core_album->resync_personals();
 				}
+				return true;
 			};
 			$errors = $manage->delete_album($album_id, 'delete', 'delete', 0, 0, $update_profile);
 			if (isset($errors['rollback']) && $db->get_transaction())

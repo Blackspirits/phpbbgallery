@@ -738,3 +738,43 @@ class GalleryTests(unittest.TestCase):
         self.assertEqual(f.sql('SELECT user_id,user_images FROM g_gallery_users WHERE user_id IN (2,3) '
                                'ORDER BY user_id').fetchall(), [(2, 0), (3, 1)])
         self.assertIs(json.loads((f.board / 'mode.json').read_text()), True)
+
+    def test_missing_zip_directory_or_entry(self):
+        # In debug mode, an unhandled scandir/filesize warning turns into an HTTP 500.
+        with fresh(self.template, debug=True) as f:
+            album = f.album()
+            f.role(album)
+            f.config('allow_zip', 1)
+            f.config('num_uploads', 2)
+            upload = f.board / 'ext/phpbbgallery/core/upload.php'
+            code = upload.read_text()
+            hook = "$extracted = $this->extract_zip($this->zip_file->get('destination_file'), $tmp_dir);"
+            self.assertEqual(code.count(hook), 1)
+            upload.write_text(code.replace(hook, hook + """
+                if ($uploadname !== 'empty.zip') { unlink($tmp_dir . 'entry_0.jpg'); }
+                if ($uploadname !== 'mixed.zip') { rmdir($tmp_dir); }
+            """))
+            f.login()
+            before = set(f.inbox.iterdir())
+            for name, entries in [('empty.zip', []), ('full.zip', ['photo.jpg']),
+                                  ('mixed.zip', ['lost.jpg', 'safe.jpg'])]:
+                with self.subTest(archive=name):
+                    data = io.BytesIO()
+                    with zipfile.ZipFile(data, 'w') as archive:
+                        for entry in entries:
+                            archive.writestr(entry, jpeg())
+                    _, rows = f.upload(album, name, data.getvalue(), quick=True)
+                    self.assertEqual(f.status, 200)
+                    self.assertEqual(set(f.inbox.iterdir()), before)
+                    if name == 'mixed.zip':
+                        self.assertEqual(len(rows), 2)
+                        self.assertIn('lost.jpg', rows[0]['error'])
+                        self.assertEqual(rows[1]['name'], 'safe')
+                        self.assertTrue(rows[1].get('url'))
+                    else:
+                        self.assertEqual(len(rows), 1)
+                        self.assertIn(name, rows[0]['error'])
+                        self.assertIn('Could not upload attachment', rows[0]['error'])
+                        self.assertEqual(f.value('SELECT COUNT(*) FROM g_gallery_images'), 0)
+            self.assertEqual(f.sql('SELECT image_name,image_status FROM g_gallery_images').fetchall(), [('safe', 1)])
+            self.assertEqual(f.value('SELECT user_images FROM g_gallery_users WHERE user_id=2'), 1)

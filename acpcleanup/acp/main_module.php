@@ -225,10 +225,11 @@ class main_module
 			$message_string = '';
 			foreach ($message as $lang_key)
 			{
-				$message_string .= (($message_string) ? '<br />' : '') . $user->lang[$lang_key];
+				$text = $lang_key === 'SQL_ERROR_OCCURRED' ? $user->lang($lang_key, '', '') : $user->lang[$lang_key];
+				$message_string .= (($message_string) ? '<br />' : '') . $text;
 			}
 
-			$failed = array_intersect($message, array('CLEAN_ENTRIES_FAILED', 'CLEAN_SOURCE_UNAVAILABLE', 'CLEAN_SOURCE_CHANGED', 'CLEAN_NO_ACTION', 'CLEAN_PRUNE_NO_PATTERN'));
+			$failed = array_intersect($message, array('SQL_ERROR_OCCURRED', 'CLEAN_ENTRIES_FAILED', 'CLEAN_SOURCE_UNAVAILABLE', 'CLEAN_SOURCE_CHANGED', 'CLEAN_NO_ACTION', 'CLEAN_PRUNE_NO_PATTERN'));
 			trigger_error($message_string . adm_back_link($this->u_action), $failed ? E_USER_WARNING : E_USER_NOTICE);
 		}
 		else if ($delete || $prune || ($request->is_set_post('cancel')))

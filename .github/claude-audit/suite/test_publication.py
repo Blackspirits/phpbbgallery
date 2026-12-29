@@ -485,3 +485,22 @@ class PublicationTest(unittest.TestCase):
 
     def test_last_member_slot_with_rotation(self):
         self.race(False, 5, 1, '90')
+
+    def test_pending_approval_occupies_the_last_album_slot(self):
+        f = self.f
+        f.sql('UPDATE g_gallery_roles SET i_approve=0')
+        self.quota(1, 3)
+        stale = f.visit(self.path).get_element_by_id('postform')
+        f.submit(self.edit('waiting'), submit='Submit')
+        self.assertEqual(f.value('SELECT album_images_real FROM g_gallery_albums'), 1)
+        self.check_totals(0)
+        before = set(f.source.iterdir())
+        for quick in (False, True):
+            with self.subTest(quick=quick):
+                response = f.post_upload(stale, [('extra.jpg', jpeg())], quick=quick)
+                self.assertEqual(response.status, 200)
+                notice = json.load(response)['MESSAGE_TEXT'] if quick else html.fromstring(response.read()).text_content()
+                self.assertIn('This album has reached the quota', notice)
+                self.assertEqual(f.sql('SELECT image_name,image_status FROM g_gallery_images').fetchall(), [('waiting', 0)])
+                self.assertEqual(set(f.source.iterdir()), before)
+                self.check_totals(0)

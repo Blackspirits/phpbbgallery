@@ -202,6 +202,36 @@ class image
 		return $this->remove_images($images, $filenames, true, false, $scope, $delete_related, $removed, $error);
 	}
 
+	/** Return true only if this operation changed the driver's error mode. */
+	private function enable_error_returns()
+	{
+		if (!empty($this->db->return_on_error))
+		{
+			return false;
+		}
+
+		$this->db->sql_return_on_error(true);
+		return true;
+	}
+
+	private function finish_moderation($own_transaction, $changed_error_mode)
+	{
+		try
+		{
+			if ($own_transaction && $this->db->get_transaction())
+			{
+				$this->db->sql_transaction('rollback');
+			}
+		}
+		finally
+		{
+			if ($changed_error_mode)
+			{
+				$this->db->sql_return_on_error(false);
+			}
+		}
+	}
+
 	private function remove_images($images, $filenames, $resync_albums, $skip_files, $scope = '', $delete_related = null, &$removed = null, &$error = null)
 	{
 		$removed = array();
@@ -251,10 +281,7 @@ class image
 			return false;
 		}
 		$deleted = $counts = $albums = $contests = $targets = array();
-		if ($delete_related)
-		{
-			$this->db->sql_return_on_error(true);
-		}
+		$changed_error_mode = $delete_related && $this->enable_error_returns();
 		try
 		{
 			// Acquire album locks before photo rows, in the same order as
@@ -358,14 +385,7 @@ class image
 		}
 		finally
 		{
-			if ($own_transaction && $this->db->get_transaction())
-			{
-				$this->db->sql_transaction('rollback');
-			}
-			if ($delete_related)
-			{
-				$this->db->sql_return_on_error(false);
-			}
+			$this->finish_moderation($own_transaction, $changed_error_mode);
 		}
 
 		$removed = $deleted;
@@ -633,6 +653,12 @@ class image
 	 */
 	public function get_image_ids_by_album($image_ids, $album_id)
 	{
+		return array_keys($this->get_album_image_names($image_ids, $album_id));
+	}
+
+	/** Read names and IDs together, without reusing a previous move's cached selection. */
+	private function get_album_image_names($image_ids, $album_id)
+	{
 		$image_ids = array_values(array_unique(array_map('intval', (array) $image_ids)));
 		$album_id = (int) $album_id;
 		if (empty($image_ids) || !$album_id)
@@ -640,20 +666,25 @@ class image
 			return array();
 		}
 
-		$sql = 'SELECT image_id
+		$sql = 'SELECT image_id, image_name
 			FROM ' . $this->table_images . '
 			WHERE image_album_id = ' . (int) $album_id . '
 				AND image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN . '
 				AND ' . $this->db->sql_in_set('image_id', $image_ids);
 		$result = $this->db->sql_query($sql);
-		$scoped_ids = array();
+		if (!$result)
+		{
+			return array();
+		}
+		// Preserve the requested order and keep empty or numeric titles.
+		$names = array_fill_keys($image_ids, null);
 		while ($row = $this->db->sql_fetchrow($result))
 		{
-			$scoped_ids[] = (int) $row['image_id'];
+			$names[(int) $row['image_id']] = (string) $row['image_name'];
 		}
 		$this->db->sql_freeresult($result);
 
-		return array_values(array_intersect($image_ids, $scoped_ids));
+		return array_filter($names, 'is_string');
 	}
 
 	/** Recover a source lost during COMMIT under the same lock as publication and removal. */
@@ -770,10 +801,7 @@ class image
 		{
 			return null;
 		}
-		if ($own_transaction)
-		{
-			$this->db->sql_return_on_error(true);
-		}
+		$changed_error_mode = $own_transaction && $this->enable_error_returns();
 		try
 		{
 			// Another moderator may have changed the same pending photos while
@@ -849,14 +877,7 @@ class image
 		}
 		finally
 		{
-			if ($own_transaction && $this->db->get_transaction())
-			{
-				$this->db->sql_transaction('rollback');
-			}
-			if ($own_transaction)
-			{
-				$this->db->sql_return_on_error(false);
-			}
+			$this->finish_moderation($own_transaction, $changed_error_mode);
 		}
 
 		if ($changed)
@@ -916,14 +937,14 @@ class image
 	 */
 	public function move_image($image_id_ary, $album_id, $source_album_id, array $changes = array())
 	{
-		$image_id_ary = $this->get_image_ids_by_album($image_id_ary, $source_album_id);
+		$names = $this->get_album_image_names($image_id_ary, $source_album_id);
+		$image_id_ary = array_keys($names);
 		if (!$image_id_ary || (int) $album_id === (int) $source_album_id)
 		{
 			return false;
 		}
 
 		$target_data = $this->album->get_info($album_id);
-		$image_cache = $this->gallery_cache->get_images($image_id_ary);
 		$changes = array(
 			'image_album_id' => (int) $album_id,
 			'image_contest' => 0,
@@ -937,7 +958,7 @@ class image
 				AND image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN . '
 				AND ' . $this->db->sql_in_set('image_id', $image_id_ary);
 		$own_transaction = !$this->db->get_transaction();
-		$this->db->sql_return_on_error(true);
+		$changed_error_mode = $this->enable_error_returns();
 		try
 		{
 			if (($own_transaction && !$this->db->sql_transaction('begin')) ||
@@ -950,18 +971,14 @@ class image
 		}
 		finally
 		{
-			if ($own_transaction && $this->db->get_transaction())
-			{
-				$this->db->sql_transaction('rollback');
-			}
-			$this->db->sql_return_on_error(false);
+			$this->finish_moderation($own_transaction, $changed_error_mode);
 		}
 
 		$this->contest->resync_albums(array($source_album_id, $album_id));
 
 		foreach ($image_id_ary as $image)
 		{
-			$this->gallery_log->add_log('moderator', 'move', 0, $image, array('LOG_GALLERY_MOVED', $image_cache[$image]['image_name'], $target_data['album_name']));
+			$this->gallery_log->add_log('moderator', 'move', 0, $image, array('LOG_GALLERY_MOVED', $names[$image], $target_data['album_name']));
 		}
 		$this->gallery_cache->destroy_images();
 		return true;

@@ -916,7 +916,10 @@ class manage
 		$this->gallery_auth->set_user_permissions('all', '');
 		if ($update_profile)
 		{
-			$update_profile($album_ids, $album_data['parent_id']);
+			if (!$this->db->get_transaction() || $update_profile($album_ids, $album_data['parent_id']) === false)
+			{
+				return array($this->language->lang('SQL_ERROR_OCCURRED', '', ''));
+			}
 			return array();
 		}
 

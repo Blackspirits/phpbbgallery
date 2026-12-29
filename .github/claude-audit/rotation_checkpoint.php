@@ -1,6 +1,12 @@
 <?php
 /** Exercise real GD and a differently cased directory on Windows, without installing phpBB. */
+// PHP 8.4 emits a compile-time deprecation for implicit nullable callbacks.
+set_error_handler(static function ($severity, $message)
+{
+	throw new RuntimeException($message);
+}, E_DEPRECATED);
 require dirname(__DIR__, 2) . '/core/file/file.php';
+restore_error_handler();
 
 // phpBB helper used only to look at the ASCII file extension.
 function utf8_substr($text, $offset)
@@ -10,6 +16,8 @@ function utf8_substr($text, $offset)
 
 class rotation_fixture extends \phpbbgallery\core\file\file
 {
+	public $url;
+
 	public function __construct()
 	{
 		$this->gd_version = self::GDLIB2;
@@ -94,9 +102,33 @@ try
 
 	$original = file_get_contents($path);
 	$tools->prepare($alias);
+	// Use a single directory for all variants. Only the original exists.
+	$tools->url = new class($dir)
+	{
+		private $directory;
+
+		public function __construct($dir)
+		{
+			$this->directory = $dir . DIRECTORY_SEPARATOR;
+		}
+
+		public function path($type)
+		{
+			return $this->directory;
+		}
+	};
+	if (!$tools->can_delete(array(basename($path))))
+	{
+		throw new RuntimeException('A writable photo must be deletable');
+	}
 	if ($windows && !chmod($path, 0444))
 	{
 		throw new RuntimeException('Could not set the read-only attribute');
+	}
+	clearstatcache();
+	if ($windows && (is_writable($path) || $tools->can_delete(array(basename($path)))))
+	{
+		throw new RuntimeException('A read-only NTFS photo must prevent album deletion');
 	}
 	// Windows refuses to replace a read-only target. Elsewhere force a size rejection.
 	$bytes = $tools->replace_image(90, $windows ? 65536 : 1, $error);
@@ -104,6 +136,10 @@ try
 		file_get_contents($path) !== $original || count(scandir($dir)) !== 3)
 	{
 		throw new RuntimeException('Failed rotation changed the source or left a staged file');
+	}
+	if ($windows && (!chmod($path, 0644) || !$tools->can_delete(array(basename($path)))))
+	{
+		throw new RuntimeException('Clearing the read-only attribute must permit a retry');
 	}
 	echo "Rotation through directory alias and rejected replacement passed.\n";
 }
