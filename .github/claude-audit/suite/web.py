@@ -62,7 +62,7 @@ def batch(f):
     names = ['a-red.jpg', 'b-blue.jpg', 'férias.jpg']
     for name, color in zip(names, ('red', 'blue', 'green')):
         image(f.inbox / name, color, (1500, 800))
-    link, _ = queue(f, import_form(f), names, 'unknown-gallery-member')
+    link, _ = queue(f, import_form(f), names)
     require(link)
     f.visit(link)
     rows = f.sql('SELECT image_id,image_filename,image_user_id FROM g_gallery_images ORDER BY image_id').fetchall()
@@ -72,10 +72,6 @@ def batch(f):
     kept = [n for n in names if (f.inbox / n).exists()]
     yield 'batch', f'ACP com redução, vermelho e azul. Cores gravadas {colours[:2]}, originais ASCII restantes {len(set(kept) & set(names[:2]))}.'
     yield 'utf8', f'Importação de férias.jpg selecionada no ACP. Permaneceu na pasta de entrada? {yes(names[2] in kept)}. Cores gravadas {colours}.'
-    total = f.value("SELECT config_value FROM g_config WHERE config_name='phpbb_gallery_num_images'")
-    member = f.value('SELECT user_images FROM g_gallery_users WHERE user_id=2')
-    yield 'attempts', f'3 selecionadas, {len(rows)} gravadas, contador global {total}, do administrador {member}.'
-    yield 'unknown', f'Autor inexistente no formulário. IDs gravados {[row[2] for row in rows]} (admin = 2).'
     key, path = rows[0][0], paths[0]
     before = Image.open(path).size
     form = next(x for x in f.visit(f'app.php/gallery/image/{key}/edit').forms if 'rotate[0]' in x.fields)
@@ -88,6 +84,36 @@ def batch(f):
         image(f.inbox / name)
     offered = choices(import_form(f), 'images')
     yield 'case', f'foo.jpg e Foo.jpg no disco. Opções no ACP {len(set(offered) & {"foo.jpg", "Foo.jpg"})} de 2.'
+
+
+def mixed(f):
+    f.role(system=-2)
+    f.login(acp=True)
+    names = ['available.jpg', 'missing.jpg', 'another.jpg']
+    for name in names:
+        image(f.inbox / name)
+    link, _ = queue(f, import_form(f), names)
+    require(link)
+    (f.inbox / 'missing.jpg').unlink()
+    f.visit(link)
+    require(f.status == 200)
+    saved = f.value('SELECT COUNT(*) FROM g_gallery_images')
+    total = f.value("SELECT config_value FROM g_config WHERE config_name='phpbb_gallery_num_images'")
+    member = f.value('SELECT user_images FROM g_gallery_users WHERE user_id=2')
+    yield 'attempts', f'3 selecionadas, 1 removida antes da execução, {saved} gravadas, contador global {total}, do administrador {member}.'
+
+
+def unknown(f):
+    # A rejected username must not suppress independent import and edit checks.
+    f.role(system=-2)
+    f.login(acp=True)
+    name = 'unknown.jpg'
+    image(f.inbox / name)
+    link, _ = queue(f, import_form(f), [name], 'unknown-gallery-member')
+    if link:
+        f.visit(link)
+    ids = [row[0] for row in f.sql('SELECT image_user_id FROM g_gallery_images')]
+    yield 'unknown', f'Autor inexistente. HTTP {f.status}, fila criada? {yes(link)}. IDs gravados {ids} (admin = 2). Original presente? {yes((f.inbox / name).is_file())}.'
 
 
 def recover(f):
@@ -177,6 +203,7 @@ def invalid_file(f):
     link, _ = queue(f, import_form(f), ['sample.jpg'])
     require(link)
     f.visit(link)
+    require(f.status == 200)
     extra = [Image.open(p).format for p in set(f.source.iterdir()) - before if p.is_file()]
     count = f.value('SELECT COUNT(*) FROM g_gallery_images')
     yield 'rejected', f'PNG com nome sample.jpg. Entrada preservada? {yes((f.inbox / "sample.jpg").exists())}. Novos ficheiros {extra}, registos {count}.'
@@ -199,7 +226,7 @@ def personal(f, orphan):
     require(f.value('SELECT COUNT(*) FROM g_gallery_albums WHERE album_id=?', album) == 0)
     count = f.value('SELECT user_images FROM g_gallery_users WHERE user_id=2')
     present = f.value('SELECT COUNT(*) FROM g_gallery_images WHERE image_id=?', public)
-    return f'contador 1 → {count}, publicadas fora do álbum {present}'
+    return count, present
 
 
 def administration(f):
@@ -215,8 +242,8 @@ def administration(f):
     for idx in range(4):
         if idx == 2:
             image(path)
-        doc = f.acp('acpcleanup', 'cleanup', '&check_mode=source')
-        form = doc.get_element_by_id('acp_gallery')
+        scan = f.acp('acpcleanup', 'cleanup').get_element_by_id('acp_gallery')
+        form = f.submit(scan, check_mode='source').get_element_by_id('acp_gallery')
         flag = f.value('SELECT image_filemissing FROM g_gallery_images WHERE image_id=?', key)
         scans.append(f'{flag}/{int(str(key) in choices(form, "source"))}')
     yield 'missing', f'Indicador na BD/presença na lista em duas pesquisas sem o ficheiro e duas após reposição {scans}.'

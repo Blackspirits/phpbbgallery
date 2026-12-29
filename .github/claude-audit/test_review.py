@@ -1,4 +1,8 @@
 """Contract checks with synthetic results. No credentials or network needed."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -42,6 +46,28 @@ class TestReview(unittest.TestCase):
                     check()
             else:
                 self.assertEqual(check()['casos'][0]['teste'], expected)
+
+    def test_epv_requires_a_complete_success_summary_and_zero_exit(self):
+        script = Path(__file__).resolve().with_name('validate_epv.sh')
+        valid = 'PASSED:  Fatal: 0, Error: 0, Warning: 0, Notice: 0'
+        with tempfile.TemporaryDirectory() as work:
+            for module in ('core', 'acpimport', 'acpcleanup', 'exif'):
+                (Path(work) / 'phpBB/ext/phpbbgallery' / module).mkdir(parents=True)
+            validator = Path(work) / 'validator.sh'
+            # Fail only the second module. Subsequent successes must not mask its result.
+            validator.write_text('#!/bin/bash\nif [[ "$2" == *-exif/* ]]; then echo "$SUMMARY"; exit "$RC"; fi\n'
+                                 'echo "$VALID"\n')
+            for summary, status, expected in [
+                (valid, 0, 0), ('\033[30;42m' + valid + ' \033[39;49m', 0, 0),
+                (valid, 2, 1), ('', 0, 1), ('NOT ' + valid, 0, 1), (valid + ' Errors: 3', 0, 1),
+                (valid + '\nValidation: FAILED', 0, 1), (valid + '\nWarning: 1', 0, 1),
+            ]:
+                with self.subTest(summary=summary, status=status):
+                    run = subprocess.run(['bash', script, 'bash', validator], cwd=work, capture_output=True, text=True,
+                                         env=dict(os.environ, RUNNER_TEMP=work, VALID=valid,
+                                                  SUMMARY=summary, RC=str(status)))
+                    self.assertEqual(run.returncode, expected, run.stderr + run.stdout)
+                    self.assertEqual(run.stdout.count('::error::EPV failed for exif'), expected)
 
     def test_no_caller_parameters(self):
         with patch.object(server, 'execute') as execute, self.assertRaises(ValueError):
